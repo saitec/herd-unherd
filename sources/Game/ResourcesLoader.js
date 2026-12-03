@@ -134,7 +134,7 @@ export class ResourcesLoader
                             .catch(() => error(_file))
                         }
 
-                        if(ResourcesLoader.glbAsText)
+                        if(ResourcesLoader.glbAsText || window.__GLB_AS_TEXT__)
                             fromText()
                         else
                             loader.load(_file[1], resource => { save(_file, resource); progress() }, undefined, fromText)

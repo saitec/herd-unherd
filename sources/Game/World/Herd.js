@@ -1,60 +1,67 @@
 import * as THREE from 'three/webgpu'
 import gsap from 'gsap'
 import { Game } from '../Game.js'
-import { Sheepmaker, IDEA_COLORS } from './Sheepmaker.js'
+import { Sheepmaker, BREEDS, BREED_IDS, NEONS } from './Sheepmaker.js'
 
 /**
- * Herdunherd
- * You are the shepherd. Kawaii idea sheep are shy, so you nudge them onto the studio floor.
- * Three ideas resting there ship to a client. The chrome herd chases you, hops in perfect sync,
- * and turns any idea it touches into one more chrome sheep. Mop it (or shout) and it lands
- * as an idea again, colour and hat and all. One purple sheep stands apart. Win her over.
+ * Herdunherd: the neon parade
+ *
+ * Everyone starts as the same grey sheep, marching in tidy squares.
+ * Touch one and it is unherded: it pops into a wild neon breed and joins the parade behind you.
+ * Every breed changes the parade. Lead it onto the stage and the whole line launches as fireworks.
+ * The Algorithm hunts the tail of your parade and turns sheep grey again. Shout to stun it.
+ * One purple sheep never marched. Bring her a real parade and she walks with you.
  */
-const IDEA_NAMES = [ 'the peachy one', 'a butter-yellow hunch', 'a minty plan', 'the sky-blue sketch', 'a lilac daydream', 'the bubblegum pitch', 'a coral hot take', 'a seafoam doodle', 'the apricot idea', 'a lime-soda brief' ]
-const CLIENTS = [ 'pop’s diner', 'route 66 coffee', 'big sky jerky', 'lone star salsa', 'boardwalk fries', 'maple street bank', 'brooklyn bagel co.', 'gold rush denim', 'sunset surf wax', 'corn belt cola', 'liberty laundromat', 'motor city mufflers', 'grandma’s pie co.', 'neon motel' ]
-const HERD_LINES = [ 'circle back', 'move the needle', 'make it pop', 'synergy', 'think outside the box', 'make the logo bigger', 'copy the competitor', 'per my last email', 'let’s touch base', 'best practices', 'value add', 'one more round', 'it’s on trend', 'add a gradient' ]
+const BUZZWORDS = [ 'optimize', 'best practice', 'on trend', 'engagement', 'make it pop', 'synergy', 'A/B test it', 'like the others', 'add a gradient', 'go viral' ]
+const CLIENTS = [ 'pop’s diner', 'route 66 coffee', 'big sky jerky', 'lone star salsa', 'boardwalk fries', 'brooklyn bagel co.', 'gold rush denim', 'sunset surf wax', 'neon motel', 'motor city mufflers' ]
+const CAP = 22
 
 export class Herd
 {
     constructor()
     {
         this.game = Game.getInstance()
-        this.items = []
-        this.unherded = 0
-        this.shipped = 0
-        this.combo = 0
-        this.lastShipTime = - 100
-        this.lastJoinNotice = - 100
-        this.lastBubble = 0
-        this.lastShout = - 10
-        this.trendTimer = 0
+        this.maker = Sheepmaker.get()
         this.isLow = this.game.quality.level === 1
         this.center = this.game.respawns.getByName('landing').position.clone()
-        this.pen = { position: this.center.clone(), radius: 4.6, timer: 0, lit: false }
-        this.up = new THREE.Vector3(0, 1, 0)
-        this.dummy = new THREE.Object3D()
-        this.tempQuaternion = new THREE.Quaternion()
-        this.tempVector = new THREE.Vector3()
-        this.forward = new THREE.Vector3()
-        this.shepherdGround = this.center.y
 
-        // Shared sheep factory (also used by the loading circle)
-        this.maker = Sheepmaker.get()
-        this.geometries = this.maker.geometries
-        this.chromeMaterial = this.maker.chromeMaterial
-        this.material = (hex, kind) => this.maker.material(hex, kind)
-        this.builder = () => this.maker.builder()
-        this.buildLook = (style) => this.maker.buildLook(style)
-        this.ideaStyle = (hex, golden) => this.maker.ideaStyle(hex, golden)
+        this.ready = false
+        this.ticks = 0
+        this.score = 0
+        this.unherdedTotal = 0
+        this.pending = 0
+        this.reach = 1.7
+        this.lineScale = 1
+        this.magnet = false
+        this.found = new Set()
+        this.parade = []
+        this.flying = []
+        this.free = new Map()
+        this.path = []
+        this.hints = new Set()
+        this.glowMaterials = new Map()
+        this.glowGeometry = new THREE.CircleGeometry(0.75, 20)
+        this.lastShout = - 10
+        this.lastBubble = 0
+        this.lastReherdNotice = - 100
+        this.launching = false
+        this.shepherdGround = this.center.y
+        this.last = new THREE.Vector3(1e9, 0, 0)
+
+        this.dummy = new THREE.Object3D()
+        this.forward = new THREE.Vector3()
 
         this.setSounds()
         this.setBubbles()
-        this.setPen()
+        this.setBursts()
         this.setShepherd()
-        this.setFlock()
-        this.setStar()
         this.setHud()
-        this.setShout()
+
+        this.game.inputs.events.on('honk', (action) =>
+        {
+            if(action.active)
+                this.shout()
+        })
 
         this.game.ticker.events.on('tick', () =>
         {
@@ -78,36 +85,51 @@ export class Herd
         sheen.addColorStop(1, 'rgba(255,255,255,0)')
         context.fillStyle = sheen
         context.beginPath(); context.roundRect(x + r * 0.45, y + 5, w - r * 0.9, h * 0.46, h * 0.23); context.fill()
-        const base = context.createLinearGradient(0, y + h * 0.6, 0, y + h)
-        base.addColorStop(0, 'rgba(255,255,255,0)')
-        base.addColorStop(1, 'rgba(255,255,255,0.35)')
-        context.fillStyle = base
-        context.fillRect(x, y + h * 0.6, w, h * 0.4)
         context.restore()
         context.lineWidth = 4
         context.strokeStyle = 'rgba(255,255,255,0.92)'
         context.beginPath(); context.roundRect(x + 2, y + 2, w - 4, h - 4, r - 2); context.stroke()
     }
 
-    setSounds()
+    pillMesh(text, tint, ink, width = 2.6)
     {
-        const sound = (name, volume) => this.game.audio.register({
-            path: `sounds/herd/${name}.mp3`,
-            autoplay: false,
-            loop: false,
-            volume: volume,
-            antiSpam: 0.15,
-            onPlay: (item) => { item.rate = 0.92 + Math.random() * 0.16 }
-        })
-        this.sounds = {
-            baa: sound('baa', 0.16),
-            unherd: sound('unherd', 0.4),
-            ship: sound('ship', 0.35),
-            born: sound('born', 0.25),
-            couldbe: sound('couldbe', 0.35),
-            fall: sound('fall', 0.25),
-            joined: sound('joined', 0.22)
+        const canvas = document.createElement('canvas')
+        canvas.width = 640
+        canvas.height = 150
+        const context = canvas.getContext('2d')
+        const draw = () =>
+        {
+            context.clearRect(0, 0, 640, 150)
+            this.glassPill(context, 8, 14, 624, 118, tint)
+            context.fillStyle = ink
+            context.font = '900 62px Nunito, sans-serif'
+            context.textAlign = 'center'
+            context.textBaseline = 'middle'
+            context.fillText(text, 320, 76)
         }
+        draw()
+        const texture = new THREE.CanvasTexture(canvas)
+        texture.colorSpace = THREE.SRGBColorSpace
+        document.fonts?.ready.then(() => { draw(); texture.needsUpdate = true })
+
+        const mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, width * 150 / 640), new THREE.MeshBasicNodeMaterial({ map: texture, transparent: true, depthWrite: false }))
+        mesh.renderOrder = 10
+        mesh.visible = false
+        this.game.scene.add(mesh)
+        return mesh
+    }
+
+    notify(html, id, duration = 2.6)
+    {
+        this.game.notifications.show(html, '', duration, null, id)
+    }
+
+    hint(key, html)
+    {
+        if(this.hints.has(key))
+            return
+        this.hints.add(key)
+        this.notify(html, `hint-${key}`, 3.2)
     }
 
     vibrate(pattern)
@@ -116,138 +138,174 @@ export class Herd
             navigator.vibrate(pattern)
     }
 
-    /**
-     * The studio floor: a soft disc ringed with pastel flower puffs and a little sign
-     */
-    setPen()
+    ground(x, z)
     {
-        const group = new THREE.Group()
-        group.position.copy(this.pen.position)
-        group.position.y += 0.05
+        this.ray.origin = { x, y: this.center.y + 15, z }
+        const hit = this.game.physics.world.castRay(this.ray, 40, true, undefined, undefined, undefined, undefined, this.rayFilter)
+        return hit ? this.center.y + 15 - hit.timeOfImpact : null
+    }
 
-        const floor = new THREE.Mesh(
-            new THREE.CircleGeometry(this.pen.radius, 64),
-            new THREE.MeshBasicNodeMaterial({ color: '#7fe6d2', transparent: true, opacity: 0.14, depthWrite: false })
-        )
-        floor.rotation.x = - Math.PI / 2
-        group.add(floor)
-
-        const flowers = new THREE.Group()
-        group.add(flowers)
-
-        // Sign
-        const canvas = document.createElement('canvas')
-        canvas.width = 512
-        canvas.height = 128
-        const context = canvas.getContext('2d')
-        const draw = () =>
+    flatSpot(minRadius, maxRadius, size, avoid = [], tries = 60)
+    {
+        for(let i = 0; i < tries; i++)
         {
-            context.clearRect(0, 0, 512, 128)
-            this.glassPill(context, 10, 14, 492, 100, 'rgba(95,242,212,0.5)')
-            context.fillStyle = '#0f3a33'
-            context.font = '900 52px Nunito, sans-serif'
-            context.textAlign = 'center'
-            context.textBaseline = 'middle'
-            context.fillText('the studio floor', 256, 66)
+            const a = Math.random() * Math.PI * 2
+            const r = minRadius + Math.random() * (maxRadius - minRadius)
+            const x = this.center.x + Math.cos(a) * r
+            const z = this.center.z + Math.sin(a) * r
+            if(avoid.some(o => Math.hypot(o.x - x, o.z - z) < o.keep))
+                continue
+            const y = this.ground(x, z)
+            if(y === null || y < - 0.2 || y > 2.5)
+                continue
+            let ok = true
+            // Rings of probes: catches crates, rocks, benches and slopes inside the spot
+            for(let j = 0; j < 24 && ok; j++)
+            {
+                const b = (j / 8) * Math.PI * 2 + j
+                const r = size * (j < 8 ? 1 : j < 16 ? 0.62 : 0.3)
+                const h = this.ground(x + Math.cos(b) * r, z + Math.sin(b) * r)
+                ok = h !== null && Math.abs(h - y) < 0.3
+            }
+            if(ok)
+                return { x, y, z }
         }
-        draw()
-        const texture = new THREE.CanvasTexture(canvas)
-        texture.colorSpace = THREE.SRGBColorSpace
-        const sign = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 0.6), new THREE.MeshBasicNodeMaterial({ map: texture, transparent: true, depthWrite: false }))
-        sign.renderOrder = 9
-        this.game.scene.add(sign)
-        document.fonts?.ready.then(() => { draw(); texture.needsUpdate = true })
+        return null
+    }
 
-        group.visible = false
-        sign.visible = false
-        this.pen.group = group
-        this.pen.floor = floor
-        this.pen.flowers = flowers
-        this.pen.sign = sign
-        this.game.scene.add(group)
+    setSounds()
+    {
+        this.pitch = 1
+        const sound = (name, volume) => this.game.audio.register({
+            path: `sounds/herd/${name}.mp3`,
+            autoplay: false,
+            loop: false,
+            volume: volume,
+            antiSpam: 0.08,
+            onPlay: (item) => { item.rate = this.pitch * (0.95 + Math.random() * 0.1) }
+        })
+        this.sounds = {
+            shout: sound('unherd', 0.4),
+            ship: sound('ship', 0.3),
+            pop: sound('born', 0.25),
+            star: sound('couldbe', 0.35),
+            stun: sound('fall', 0.3),
+            reherd: sound('joined', 0.25)
+        }
+    }
+
+    play(name, pitch = 1)
+    {
+        this.pitch = pitch
+        this.sounds[name].play()
     }
 
     /**
-     * Find flat open ground near the landing spot, then hug the terrain with the flower ring
+     * Speech bubbles and emotes: pooled camera-facing glass pills
      */
-    fitPen()
+    setBubbles()
     {
-        const RAPIER = this.game.RAPIER
-        const world = this.game.physics?.world
-        if(!RAPIER || !world)
-            return false
-
-        const skip = new Set(this.items.map(sheep => sheep.object.physical.body.handle))
-        const chassis = this.game.physicalVehicle?.chassis?.physical?.body
-        if(chassis)
-            skip.add(chassis.handle)
-        const predicate = (collider) =>
+        this.bubbleMaterials = new Map()
+        this.bubbles = []
+        const geometry = new THREE.PlaneGeometry(1, 1)
+        for(let i = 0; i < 5; i++)
         {
-            const parent = collider.parent()
-            return !parent || !skip.has(parent.handle)
+            const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicNodeMaterial())
+            mesh.visible = false
+            mesh.renderOrder = 11
+            this.game.scene.add(mesh)
+            this.bubbles.push({ mesh, busy: false, grow: 0 })
         }
-        const ray = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: - 1, z: 0 })
-        const ground = (x, z) =>
-        {
-            ray.origin = { x, y: this.center.y + 15, z }
-            const hit = world.castRay(ray, 40, true, undefined, undefined, undefined, undefined, predicate)
-            return hit ? this.center.y + 15 - hit.timeOfImpact : null
-        }
+    }
 
-        const radius = this.pen.radius
-        let best = null
-        for(let ox = - 8; ox <= 8; ox += 2)
-        {
-            for(let oz = - 8; oz <= 8; oz += 2)
+    bubbleMaterial(text, emote)
+    {
+        if(this.bubbleMaterials.has(text))
+            return this.bubbleMaterials.get(text)
+
+        const canvas = document.createElement('canvas')
+        const context = canvas.getContext('2d')
+        const font = emote ? '100px sans-serif' : '900 64px Nunito, sans-serif'
+        context.font = font
+        const width = emote ? 170 : Math.ceil(context.measureText(text).width + 100)
+        canvas.width = width
+        canvas.height = 160
+        if(!emote)
+            this.glassPill(context, 4, 6, width - 8, 148, 'rgba(255,255,255,0.55)')
+        context.font = font
+        context.fillStyle = '#3a2f55'
+        context.textAlign = 'center'
+        context.textBaseline = 'middle'
+        context.fillText(text, width / 2, 84)
+
+        const texture = new THREE.CanvasTexture(canvas)
+        texture.colorSpace = THREE.SRGBColorSpace
+        const material = new THREE.MeshBasicNodeMaterial({ map: texture, transparent: true, depthWrite: false, depthTest: false })
+        material.userData.aspect = width / 160
+        this.bubbleMaterials.set(text, material)
+        return material
+    }
+
+    say(target, text, emote = false, duration = 1.6, height = 1.5)
+    {
+        const bubble = this.bubbles.find(b => !b.busy)
+        if(!bubble || target.saying)
+            return
+        const material = this.bubbleMaterial(text, emote)
+        bubble.busy = true
+        bubble.target = target
+        bubble.height = height
+        bubble.size = emote ? 0.75 : 0.62
+        bubble.aspect = material.userData.aspect
+        bubble.mesh.material = material
+        bubble.mesh.visible = true
+        target.saying = true
+
+        const s = { v: 0 }
+        gsap.timeline()
+            .to(s, { v: 1, duration: 0.3, ease: 'back.out(2.5)', onUpdate: () => { bubble.grow = s.v } })
+            .to(s, { v: 0, duration: 0.2, ease: 'power2.in', delay: duration, onUpdate: () => { bubble.grow = s.v }, onComplete: () =>
             {
-                const x = this.center.x + ox
-                const z = this.center.z + oz
-                const y = ground(x, z)
-                if(y === null)
-                    continue
-                let deviation = 0
-                for(let i = 0; i < 16; i++)
-                {
-                    const a = (i / 16) * Math.PI * 2
-                    for(const r of [ radius * 0.5, radius + 0.3 ])
-                    {
-                        const h = ground(x + Math.cos(a) * r, z + Math.sin(a) * r)
-                        deviation = Math.max(deviation, h === null ? 9 : Math.abs(h - y))
-                    }
-                }
-                const score = deviation + Math.hypot(ox, oz) * 0.03
-                if(deviation < 0.35 && (!best || score < best.score))
-                    best = { x, y, z, score }
-            }
-        }
+                bubble.busy = false
+                bubble.mesh.visible = false
+                target.saying = false
+            } })
+    }
 
-        if(!best)
+    /**
+     * Firework rings: pooled, HDR so they bloom
+     */
+    setBursts()
+    {
+        this.bursts = []
+        const geometry = new THREE.RingGeometry(0.72, 1, 40)
+        for(let i = 0; i < 12; i++)
         {
-            const y = ground(this.center.x, this.center.z)
-            best = { x: this.center.x, y: y ?? this.center.y - 1, z: this.center.z }
+            const material = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, opacity: 0 })
+            material.fog = false
+            const mesh = new THREE.Mesh(geometry, material)
+            mesh.visible = false
+            mesh.renderOrder = 8
+            this.game.scene.add(mesh)
+            this.bursts.push({ mesh, flat: false })
         }
+        this.burstIndex = 0
+    }
 
-        this.pen.position.set(best.x, best.y, best.z)
-        this.pen.group.position.set(best.x, best.y + 0.04, best.z)
-
-        // Flower puffs on the real ground
-        const { put, flush } = this.builder()
-        const count = this.isLow ? 26 : 40
-        const petals = [ '#ffb6d9', '#ffe08a', '#a8e6cf', '#c9b6ff', '#ffffff' ].map(hex => this.material(hex, 'wool'))
-        const leaf = this.material('#5fcf7a', 'wool')
-        for(let i = 0; i < count; i++)
-        {
-            const a = (i / count) * Math.PI * 2
-            const r = radius + (i % 2) * 0.2
-            const x = Math.cos(a) * r
-            const z = Math.sin(a) * r
-            const h = (ground(best.x + x, best.z + z) ?? best.y) - best.y
-            const size = 0.12 + (i % 3) * 0.03
-            put(this.geometries.smallSphere, leaf, [ x, h + 0.04, z ], [ size * 1.3, size * 0.5, size * 1.3 ])
-            put(this.geometries.smallSphere, petals[i % petals.length], [ x, h + size * 0.9, z ], size)
-        }
-        flush(this.pen.flowers)
-        return true
+    burst(position, hex, size = 5, flat = false)
+    {
+        const burst = this.bursts[this.burstIndex++ % this.bursts.length]
+        const mesh = burst.mesh
+        mesh.material.color.set(hex).multiplyScalar(2.6)
+        mesh.material.opacity = 1
+        mesh.position.copy(position)
+        mesh.scale.setScalar(0.3)
+        mesh.visible = true
+        burst.flat = flat
+        if(flat)
+            mesh.rotation.set(- Math.PI / 2, 0, 0)
+        gsap.to(mesh.scale, { x: size, y: size, z: size, duration: 0.7, ease: 'power3.out', overwrite: true })
+        gsap.to(mesh.material, { opacity: 0, duration: 0.7, ease: 'power2.in', overwrite: true, onComplete: () => { mesh.visible = false } })
     }
 
     /**
@@ -259,28 +317,23 @@ export class Herd
         const body = new THREE.Group()
         root.add(body)
 
-        const S = this.geometries
-        const { put, flush } = this.builder()
-        const jacket = this.material('#ff5b4a')
-        const skin = this.material('#ffd9bf')
-        const cap = this.material('#3e5aa8')
-        const dark = this.material('#2a2230', 'crisp')
-        const white = this.material('#ffffff', 'crisp')
-        const wood = this.material('#c98b5a')
-        const strands = this.material('#fbf1dc', 'wool')
-        const blush = this.material('#ff8fb1', 'glow')
+        const M = this.maker
+        const S = M.geometries
+        const { put, flush } = M.builder()
+        const dark = M.material('#2a2230', 'crisp')
+        const white = M.material('#ffffff', 'neon')
 
-        put(S.capsule, jacket, [ 0, 0.95, 0 ], [ 0.36, 0.4, 0.36 ])
-        put(S.sphere, this.material('#ffc531'), [ 0.3, 1.18, 0 ], [ 0.06, 0.12, 0.14 ])
-        put(S.sphere, skin, [ 0, 1.62, 0 ], 0.33)
-        put(S.sphere, cap, [ 0, 1.7, 0 ], [ 0.34, 0.22, 0.34 ])
-        put(S.sphere, cap, [ 0.3, 1.72, 0 ], [ 0.2, 0.03, 0.22 ])
-        put(S.smallSphere, this.material('#ffffff'), [ 0, 1.92, 0 ], 0.05)
+        put(S.capsule, M.material('#ff4d6d', 'glow'), [ 0, 0.95, 0 ], [ 0.36, 0.4, 0.36 ])
+        put(S.ring, M.material('#00f0ff', 'neon'), [ 0, 0.78, 0 ], 0.37, [ Math.PI / 2, 0, 0 ])
+        put(S.sphere, M.material('#ffd9bf', 'glow'), [ 0, 1.62, 0 ], 0.33)
+        put(S.sphere, M.material('#3e5aa8', 'glow'), [ 0, 1.7, 0 ], [ 0.34, 0.22, 0.34 ])
+        put(S.sphere, M.material('#3e5aa8', 'glow'), [ 0.3, 1.72, 0 ], [ 0.2, 0.03, 0.22 ])
+        put(S.smallSphere, M.material('#b6ff3a', 'neon'), [ 0, 1.93, 0 ], 0.06)
         for(const side of [ - 1, 1 ])
         {
             put(S.sphere, dark, [ 0.3, 1.62, side * 0.11 ], [ 0.04, 0.06, 0.045 ])
             put(S.smallSphere, white, [ 0.335, 1.645, side * 0.11 - 0.012 ], 0.016)
-            put(S.sphere, blush, [ 0.26, 1.53, side * 0.19 ], [ 0.03, 0.04, 0.06 ], [ 0, side * - 0.65, 0 ])
+            put(S.sphere, M.material('#ff6fa5', 'neon'), [ 0.26, 1.53, side * 0.19 ], [ 0.03, 0.04, 0.06 ], [ 0, side * - 0.65, 0 ])
         }
         put(S.smile, dark, [ 0.32, 1.52, 0 ], 0.035, [ Math.PI, Math.PI / 2, 0 ], 'YXZ')
         flush(body)
@@ -290,26 +343,34 @@ export class Herd
         {
             const pivot = new THREE.Group()
             pivot.position.set(0, 0.62, side * 0.15)
-            put(S.capsule, this.material('#2b3a66'), [ 0, - 0.3, 0 ], [ 0.1, 0.32, 0.1 ])
-            put(S.sphere, this.material('#3b3040'), [ 0.05, - 0.56, 0 ], [ 0.13, 0.07, 0.1 ])
+            put(S.capsule, M.material('#2b3a66', 'glow'), [ 0, - 0.3, 0 ], [ 0.1, 0.32, 0.1 ])
+            put(S.sphere, M.material('#00f0ff', 'neon'), [ 0.05, - 0.56, 0 ], [ 0.13, 0.07, 0.1 ])
             flush(pivot)
             body.add(pivot)
             legs.push(pivot)
         }
 
-        // The mop: the founder holds it
+        // The mop. It glows now
         const mop = new THREE.Group()
         mop.position.set(0.15, 1.05, - 0.42)
-        put(S.capsule, wood, [ 0, 0.1, 0 ], [ 0.035, 1.8, 0.035 ])
+        put(S.capsule, M.material('#c98b5a', 'glow'), [ 0, 0.1, 0 ], [ 0.035, 1.8, 0.035 ])
         for(let i = 0; i < 9; i++)
-            put(S.capsule, strands, [ Math.cos(i * 0.7) * 0.09, - 0.95, Math.sin(i * 0.7) * 0.09 ], [ 0.045, 0.3, 0.045 ], [ 0, 0, Math.cos(i) * 0.25 ])
+            put(S.capsule, M.material(NEONS[i % 2], 'neon'), [ Math.cos(i * 0.7) * 0.09, - 0.95, Math.sin(i * 0.7) * 0.09 ], [ 0.045, 0.3, 0.045 ], [ 0, 0, Math.cos(i) * 0.25 ])
         flush(mop)
         mop.rotation.z = - 0.35
         body.add(mop)
 
-        this.game.scene.add(root)
+        // Reach ring on the floor
+        const reach = new THREE.Mesh(new THREE.RingGeometry(0.94, 1, 48), new THREE.MeshBasicNodeMaterial({ transparent: true, opacity: 0.5, depthWrite: false }))
+        reach.material.color.set('#00f0ff').multiplyScalar(2)
+        reach.material.fog = false
+        reach.rotation.x = - Math.PI / 2
+        reach.position.y = 0.06
+        reach.visible = false
+        root.add(reach)
 
-        this.shepherd = { root, body, legs, mop, phase: 0, groundOffset: null, swing: 0 }
+        this.game.scene.add(root)
+        this.shepherd = { root, body, legs, mop, reach, phase: 0, groundOffset: null, swing: 0 }
 
         // No tire marks behind a shepherd
         const visualVehicle = this.game.world.visualVehicle
@@ -319,249 +380,168 @@ export class Herd
                     wheel.groundTrack.update = () => {}
     }
 
-    randomSpot(minRadius, maxRadius)
+    /**
+     * Built once the physics world has settled: stage, grey flocks, the purple one, the Algorithm
+     */
+    setup()
     {
-        const angle = Math.random() * Math.PI * 2
-        const radius = minRadius + Math.random() * (maxRadius - minRadius)
-        return new THREE.Vector3(this.center.x + Math.cos(angle) * radius, this.center.y + 2 + Math.random(), this.center.z + Math.sin(angle) * radius)
+        const RAPIER = this.game.RAPIER
+        this.ray = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: - 1, z: 0 })
+        const chassis = this.game.physicalVehicle?.chassis?.physical?.body
+        this.rayFilter = (collider) =>
+        {
+            const parent = collider.parent()
+            return !parent || !chassis || parent.handle !== chassis.handle
+        }
+
+        this.setStage()
+        this.setFlocks()
+        this.setStar()
+        this.setAlgorithm()
+        return true
     }
 
-    addSheep(kind, position, options = {})
+    setStage()
     {
-        const root = new THREE.Group()
-        const inner = new THREE.Group()
-        root.add(inner)
+        const spot = this.flatSpot(0, 4, 4.4, [], 80) ?? { x: this.center.x, y: this.ground(this.center.x, this.center.z) ?? this.center.y - 1, z: this.center.z }
+        this.stage = { ...spot, radius: 4.2, heat: 0 }
 
-        const looks = {}
+        const M = this.maker
+        const group = new THREE.Group()
+        group.position.set(spot.x, spot.y + 0.08, spot.z)
 
-        if(kind === 'star')
+        const floor = new THREE.Mesh(new THREE.CircleGeometry(4.2, 48), new THREE.MeshBasicNodeMaterial({ transparent: true, opacity: 0.12, depthWrite: false }))
+        floor.material.color.set('#ff3df2').multiplyScalar(1.5)
+        floor.rotation.x = - Math.PI / 2
+        group.add(floor)
+
+        const ringA = new THREE.Mesh(M.geometries.ring, M.material('#ff3df2', 'neon'))
+        ringA.rotation.x = Math.PI / 2
+        ringA.scale.set(4.2, 4.2, 1.6)
+        const ringB = new THREE.Mesh(M.geometries.ring, M.material('#00f0ff', 'neon'))
+        ringB.rotation.x = Math.PI / 2
+        ringB.scale.set(3.7, 3.7, 1.2)
+        group.add(ringA, ringB)
+
+        // Light pillars
+        const pillars = []
+        const pillarGeometry = new THREE.CylinderGeometry(0.07, 0.07, 1, 8)
+        pillarGeometry.translate(0, 0.5, 0)
+        for(let i = 0; i < 8; i++)
         {
-            looks.idea = this.buildLook({ wool: this.material('#9b6bff', 'glow'), face: this.material('#ffe9dc'), accessory: 'none', sparkle: '#e4d4ff' })
-        }
-        else
-        {
-            const style = this.ideaStyle(null, options.golden)
-            looks.idea = this.buildLook(style)
-            looks.idea.hex = style.hex
-            looks.herd = this.buildLook({ wool: this.chromeMaterial, face: this.chromeMaterial, herd: true, accessory: 'none' })
+            const a = (i / 8) * Math.PI * 2
+            const pillar = new THREE.Mesh(pillarGeometry, M.material(NEONS[i % NEONS.length], 'jelly'))
+            pillar.position.set(Math.cos(a) * 4.2, 0, Math.sin(a) * 4.2)
+            group.add(pillar)
+            pillars.push(pillar)
         }
 
-        for(const look of Object.values(looks))
-        {
-            look.group.visible = false
-            inner.add(look.group)
-        }
-
-        const scale = kind === 'star' ? 1.25 : options.golden ? 1.15 : 0.85 + Math.random() * 0.3
-        root.scale.setScalar(scale)
-
-        const object = this.game.objects.add(
-            { model: root, updateMaterials: false },
-            {
-                type: 'dynamic',
-                position: position,
-                friction: 0.5,
-                mass: 0.1,
-                linearDamping: 0.6,
-                angularDamping: 1.5,
-                canSleep: false,
-                colliders: [ { shape: 'cuboid', parameters: [ 0.6 * scale, 0.5 * scale, 0.42 * scale ], category: 'object' } ]
-            }
-        )
-
-        const sheep = {
-            kind, looks, object, inner, scale,
-            golden: !!options.golden,
-            look: null,
-            tumble: 0,
-            restoreOnLand: false,
-            phase: Math.random() * 10,
-            seed: Math.random() * 100,
-            blink: 1 + Math.random() * 4,
-            wander: Math.random() * Math.PI * 2,
-            wanderTime: 0,
-            wanderSpeed: 0.8,
-            yaw: Math.random() * Math.PI * 2,
-            scared: 0,
-            shipping: false
-        }
-        this.setLook(sheep, kind === 'herd' ? 'herd' : 'idea')
-        this.items.push(sheep)
-        return sheep
+        group.visible = false
+        this.game.scene.add(group)
+        Object.assign(this.stage, { group, floor, ringA, ringB, pillars })
+        this.stage.sign = this.pillMesh('the stage', 'rgba(255,61,242,0.45)', '#ffffff', 2.2)
     }
 
-    setLook(sheep, name)
+    setFlocks()
     {
-        if(sheep.look)
-            sheep.look.group.visible = false
-        sheep.look = sheep.looks[name]
-        sheep.look.group.visible = true
-        sheep.kind = sheep.kind === 'star' ? 'star' : name
-    }
+        const flockCount = this.isLow ? 5 : 8
+        const avoid = [ { x: this.stage.x, z: this.stage.z, keep: 9 } ]
+        this.flocks = []
+        this.grey = []
 
-    setFlock()
-    {
-        const ideas = this.isLow ? 12 : 17
-        const herd = this.isLow ? 5 : 7
-        this.herdTarget = herd
+        for(let i = 0; i < flockCount; i++)
+        {
+            const near = i < 2
+            const spot = this.flatSpot(near ? 10 : 14, near ? 16 : 42, 3, avoid)
+            if(!spot)
+                continue
+            avoid.push({ x: spot.x, z: spot.z, keep: 8 })
+            const flock = { ...spot, seed: Math.random() * 10, direction: Math.random() < 0.5 ? 1 : - 1, cx: spot.x, cz: spot.z, heading: 0, cos: 1, sin: 0 }
+            this.flocks.push(flock)
+            for(let a = 0; a < 3; a++)
+                for(let b = 0; b < 3; b++)
+                    this.grey.push({ flock, ox: (a - 1) * 1.25, oz: (b - 1) * 1.05, x: spot.x, z: spot.z, y: spot.y, alive: true, scale: 1, respawn: 0, yaw: 0 })
+        }
 
-        for(let i = 0; i < ideas; i++)
-            this.addSheep('idea', this.randomSpot(7, 18), { golden: i === 0 })
-
-        for(let i = 0; i < herd; i++)
-            this.addSheep('herd', this.randomSpot(22, 30))
+        this.greyMeshes = this.maker.herdParts().map(part =>
+        {
+            const mesh = new THREE.InstancedMesh(part.geometry, part.material, Math.max(1, this.grey.length))
+            mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+            mesh.castShadow = true
+            mesh.receiveShadow = true
+            mesh.frustumCulled = false
+            mesh.visible = false
+            this.game.scene.add(mesh)
+            return mesh
+        })
     }
 
     setStar()
     {
-        this.star = this.addSheep('star', this.randomSpot(11, 12))
-        this.star.near = 0
-        this.star.follow = false
+        const M = this.maker
+        const avoid = [ { x: this.stage.x, z: this.stage.z, keep: 7 }, ...this.flocks.map(f => ({ x: f.x, z: f.z, keep: 6 })) ]
+        const spot = this.flatSpot(9, 15, 2, avoid) ?? { x: this.stage.x + 7, y: this.stage.y, z: this.stage.z }
+        const look = M.buildLook({ wool: M.material('#8d5bff', 'neon'), face: M.material('#ffe9dc', 'glow'), crown: true, sparkle: '#e4d4ff' })
+        const root = new THREE.Group()
+        const inner = new THREE.Group()
+        inner.add(look.group)
+        root.add(inner)
+        root.scale.setScalar(1.25)
+        root.position.set(spot.x, spot.y + 0.47 * 1.25, spot.z)
+        root.visible = false
+        this.game.scene.add(root)
 
-        const draw = (context, canvas) =>
-        {
-            context.clearRect(0, 0, canvas.width, canvas.height)
-            this.glassPill(context, 8, 10, 612, 118, 'rgba(214,196,255,0.55)')
-            context.fillStyle = '#4b2596'
-            context.font = '900 64px Nunito, sans-serif'
-            context.textAlign = 'center'
-            context.textBaseline = 'middle'
-            context.fillText('this could be you.', 314, 72)
-        }
+        this.star = { look, root, inner, id: 'star', hex: '#8d5bff', pos: root.position, scale: 1.25, yaw: 0, phase: 0, blink: 2, seed: 3, speed: 0, joined: false, near: 0, saying: false }
+        this.star.label = this.pillMesh('this could be you.', 'rgba(190,160,255,0.5)', '#ffffff')
+    }
 
-        const canvas = document.createElement('canvas')
-        canvas.width = 640
-        canvas.height = 160
-        const context = canvas.getContext('2d')
-        draw(context, canvas)
-        const labelTexture = new THREE.CanvasTexture(canvas)
-        labelTexture.colorSpace = THREE.SRGBColorSpace
+    setAlgorithm()
+    {
+        const M = this.maker
+        const S = M.geometries
+        const { put, flush } = M.builder()
+        const chrome = M.chromeMaterial
+        const red = M.material('#ff2d55', 'neon')
 
-        this.label = new THREE.Mesh(
-            new THREE.PlaneGeometry(2.6, 0.65),
-            new THREE.MeshBasicNodeMaterial({ map: labelTexture, transparent: true, depthWrite: false })
-        )
-        this.label.renderOrder = 10
-        this.label.visible = false
-        this.game.scene.add(this.label)
+        const root = new THREE.Group()
+        const inner = new THREE.Group()
+        root.add(inner)
+        put(S.sphere, chrome, [ 0, 0.02, 0 ], [ 0.62, 0.48, 0.5 ])
+        for(const [ x, z ] of [ [ 0.24, 0.18 ], [ 0.24, - 0.18 ], [ - 0.24, 0.18 ], [ - 0.24, - 0.18 ] ])
+            put(S.capsule, chrome, [ x, - 0.36, z ], [ 0.08, 0.1, 0.08 ])
+        put(S.sphere, chrome, [ 0.52, 0.24, 0 ], [ 0.32, 0.3, 0.33 ])
+        // One red visor, no smile
+        put(S.capsule, red, [ 0.8, 0.28, 0 ], [ 0.05, 0.2, 0.05 ], [ Math.PI / 2, 0, 0 ])
+        put(S.capsule, chrome, [ 0.45, 0.68, 0 ], [ 0.015, 0.16, 0.015 ])
+        put(S.smallSphere, red, [ 0.45, 0.88, 0 ], 0.06)
+        // Little satellite ears
+        for(const side of [ - 1, 1 ])
+            put(S.cone, chrome, [ 0.45, 0.34, side * 0.36 ], [ 0.12, 0.1, 0.12 ], [ side * Math.PI / 2, 0, 0 ])
+        flush(inner)
 
-        document.fonts?.ready.then(() => { draw(context, canvas); labelTexture.needsUpdate = true })
+        root.scale.setScalar(2.3)
+        root.visible = false
+        this.game.scene.add(root)
+        this.algo = { root, inner, active: false, x: 0, y: 0, z: 0, yaw: 0, stun: 0, chew: 0, vx: 0, vz: 0, saying: false, position: root.position }
     }
 
     /**
-     * Speech bubbles and emotes: pooled camera-facing planes
-     */
-    setBubbles()
-    {
-        this.bubbleMaterials = new Map()
-        this.bubbles = []
-        const geometry = new THREE.PlaneGeometry(1, 1)
-
-        for(let i = 0; i < 6; i++)
-        {
-            const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicNodeMaterial())
-            mesh.visible = false
-            mesh.renderOrder = 11
-            this.game.scene.add(mesh)
-            this.bubbles.push({ mesh, sheep: null, offset: 1.4, busy: false, size: 1 })
-        }
-    }
-
-    bubbleMaterial(text, emote)
-    {
-        if(this.bubbleMaterials.has(text))
-            return this.bubbleMaterials.get(text)
-
-        const canvas = document.createElement('canvas')
-        const context = canvas.getContext('2d')
-        const height = 160
-        const font = emote ? '96px sans-serif' : '900 64px Nunito, sans-serif'
-        context.font = font
-        const width = emote ? 170 : Math.ceil(context.measureText(text).width + 90)
-        canvas.width = width
-        canvas.height = height + 30
-
-        if(!emote)
-        {
-            this.glassPill(context, 4, 4, width - 8, height - 8, 'rgba(255,255,255,0.5)')
-            context.fillStyle = 'rgba(255,255,255,0.75)'
-            context.beginPath(); context.arc(width * 0.38, height + 8, 12, 0, Math.PI * 2); context.fill()
-            context.beginPath(); context.arc(width * 0.32, height + 23, 6, 0, Math.PI * 2); context.fill()
-        }
-        context.font = font
-        context.fillStyle = '#4a4260'
-        context.textAlign = 'center'
-        context.textBaseline = 'middle'
-        context.fillText(text, width / 2, height / 2 + 4)
-
-        const texture = new THREE.CanvasTexture(canvas)
-        texture.colorSpace = THREE.SRGBColorSpace
-        const material = new THREE.MeshBasicNodeMaterial({ map: texture, transparent: true, depthWrite: false, depthTest: false })
-        material.userData.aspect = canvas.width / canvas.height
-        this.bubbleMaterials.set(text, material)
-        return material
-    }
-
-    say(sheep, text, emote = false, duration = 2)
-    {
-        const bubble = this.bubbles.find(b => !b.busy)
-        if(!bubble || sheep.saying)
-            return
-
-        const material = this.bubbleMaterial(text, emote)
-        bubble.busy = true
-        bubble.sheep = sheep
-        bubble.size = emote ? 0.7 : 0.62
-        bubble.offset = (emote ? 1.25 : 1.45) * sheep.scale
-        bubble.aspect = material.userData.aspect
-        bubble.mesh.material = material
-        bubble.mesh.visible = true
-        sheep.saying = true
-
-        const s = { v: 0 }
-        bubble.tween?.kill()
-        bubble.tween = gsap.timeline()
-            .to(s, { v: 1, duration: 0.35, ease: 'back.out(2.5)', onUpdate: () => { bubble.grow = s.v } })
-            .to(s, { v: 0, duration: 0.25, ease: 'power2.in', delay: duration, onUpdate: () => { bubble.grow = s.v }, onComplete: () =>
-            {
-                bubble.busy = false
-                bubble.mesh.visible = false
-                sheep.saying = false
-            } })
-    }
-
-    updateBubbles()
-    {
-        const cameraQuaternion = this.game.view.camera.quaternion
-        for(const bubble of this.bubbles)
-        {
-            if(!bubble.busy)
-                continue
-            const p = bubble.sheep.object.visual.object3D.position
-            bubble.mesh.position.set(p.x, p.y + bubble.offset, p.z)
-            bubble.mesh.quaternion.copy(cameraQuaternion)
-            const g = Math.max(0.001, bubble.grow ?? 0)
-            bubble.mesh.scale.set(bubble.size * bubble.aspect * g, bubble.size * g, 1)
-        }
-    }
-
-    /**
-     * HUD: a tiny score chip and, on touch, a round shout button
+     * HUD: a tiny glass chip and, on touch, a round shout button
      */
     setHud()
     {
         const style = document.createElement('style')
         style.textContent = `
-            .herd-chip{position:fixed;left:calc(14px + env(safe-area-inset-left));bottom:calc(14px + env(safe-area-inset-bottom));z-index:5;padding:9px 16px 10px;border-radius:999px;font:800 15px Nunito,sans-serif;letter-spacing:.02em;white-space:nowrap;pointer-events:none;text-shadow:0 1px 2px rgba(20,10,30,.35);opacity:0;transform:translateY(10px);transition:opacity .6s,transform .6s cubic-bezier(.3,1.6,.6,1)}
+            .herd-chip{position:fixed;left:calc(14px + env(safe-area-inset-left));bottom:calc(14px + env(safe-area-inset-bottom));z-index:5;padding:9px 16px 10px;border-radius:999px;font:800 15px Nunito,sans-serif;letter-spacing:.03em;white-space:nowrap;pointer-events:none;text-shadow:0 1px 2px rgba(20,10,30,.35);opacity:0;transform:translateY(10px);transition:opacity .6s,transform .6s cubic-bezier(.3,1.6,.6,1)}
             .herd-chip.is-on{opacity:1;transform:none}
             .herd-chip.is-pop{animation:herd-pop .5s cubic-bezier(.3,1.8,.6,1)}
             .herd-shout{display:none;position:fixed;right:calc(18px + env(safe-area-inset-right));bottom:calc(18px + env(safe-area-inset-bottom));z-index:6;width:68px;height:68px;border-radius:50%;font-size:30px;line-height:68px;text-align:center;touch-action:manipulation;-webkit-tap-highlight-color:transparent;transition:transform .15s,opacity .3s;opacity:0;pointer-events:none}
             .herd-shout:active{transform:scale(.88)}
-            .herd-shout{background:var(--glass-sheen),rgba(255,91,74,.5)!important}
-            .herd-shout.is-cooling{opacity:.45!important}
+            .herd-shout{background:var(--glass-sheen),rgba(255,61,242,.45)!important}
+            .herd-shout.is-cooling{opacity:.4!important}
             html.is-mode-touch .herd-shout{display:block}
-            @media (pointer:coarse){.herd-shout{display:block}.herd-shout.is-on{opacity:1;pointer-events:auto}}
             html.is-mode-touch .herd-shout.is-on{opacity:1;pointer-events:auto}
+            @media (pointer:coarse){.herd-shout{display:block}.herd-shout.is-on{opacity:1;pointer-events:auto}}
             @media (max-width:520px){.herd-chip{font-size:13px;padding:7px 12px 8px}}
             @keyframes herd-pop{0%{transform:scale(1)}40%{transform:scale(1.18)}100%{transform:scale(1)}}
         `
@@ -582,13 +562,12 @@ export class Herd
             this.shout()
         })
         document.body.appendChild(this.shoutButton)
-
         this.renderScore(false)
     }
 
     renderScore(pop = true)
     {
-        this.chip.textContent = `✨ ${this.shipped} shipped · 🐑 ${this.unherded} unherded`
+        this.chip.textContent = `✨ ${this.score} · 🐑 ${this.parade.length} · 🧬 ${this.found.size}/${BREED_IDS.length}`
         if(pop)
         {
             this.chip.classList.remove('is-pop')
@@ -598,261 +577,738 @@ export class Herd
     }
 
     /**
-     * H (the old horn) or the touch button is a shout. The herd within reach flies
+     * Shout: a neon shockwave. Every grey sheep in reach is unherded, the Algorithm is stunned
      */
-    setShout()
-    {
-        this.shoutRing = new THREE.Mesh(
-            new THREE.RingGeometry(0.8, 1, 64),
-            new THREE.MeshBasicNodeMaterial({ color: '#ff5b4a', transparent: true, opacity: 0, depthWrite: false })
-        )
-        this.shoutRing.rotation.x = - Math.PI / 2
-        this.game.scene.add(this.shoutRing)
-
-        this.game.inputs.events.on('honk', (action) =>
-        {
-            if(action.active)
-                this.shout()
-        })
-    }
-
     shout()
     {
-        if(this.game.reveal.step < 1)
+        if(!this.ready || this.game.reveal.step < 1)
             return
-
         const now = this.game.ticker.elapsed
-        if(now - this.lastShout < 0.7)
+        if(now - this.lastShout < 2.5)
             return
         this.lastShout = now
 
         const car = this.game.physicalVehicle.position
-        this.sounds.unherd.play()
+        this.play('shout')
         this.shepherd.swing = 1
-        this.vibrate(25)
-
+        this.vibrate(30)
         this.shoutButton.classList.add('is-cooling')
-        setTimeout(() => this.shoutButton.classList.remove('is-cooling'), 700)
+        setTimeout(() => this.shoutButton.classList.remove('is-cooling'), 2500)
 
-        this.shoutRing.position.set(car.x, this.shepherdGround + 0.08, car.z)
-        this.shoutRing.scale.setScalar(1)
-        this.shoutRing.material.opacity = 0.9
-        gsap.to(this.shoutRing.scale, { x: 8, y: 8, z: 8, duration: 0.5, ease: 'power2.out', overwrite: true })
-        gsap.to(this.shoutRing.material, { opacity: 0, duration: 0.5, ease: 'power2.out', overwrite: true })
+        this.dummy.position.set(car.x, this.shepherdGround + 0.12, car.z)
+        this.burst(this.dummy.position, '#ff3df2', 8.5, true)
+        this.burst(this.dummy.position, '#00f0ff', 6, true)
 
-        for(const sheep of this.items)
+        let delay = 0
+        for(const g of this.grey)
         {
-            if(sheep.shipping || sheep.kind === 'star')
+            if(!g.alive || Math.hypot(g.x - car.x, g.z - car.z) > 6.5)
                 continue
-            const p = sheep.object.physical.body.translation()
-            const distance = Math.hypot(p.x - car.x, p.z - car.z)
-            if(distance < 7.5)
-            {
-                if(sheep.kind === 'herd')
-                    this.unherd(sheep, car, 6 + (7.5 - distance) * 2)
-                else
-                    this.nudge(sheep, car, 1.5)
-            }
+            if(this.parade.length + this.pending >= CAP)
+                break
+            g.alive = false
+            g.respawn = 30 + Math.random() * 25
+            this.pending++
+            gsap.delayedCall(delay, () => { this.pending--; this.spawn(g) })
+            delay += 0.07
         }
+
+        const algo = this.algo
+        if(algo.active && Math.hypot(algo.x - car.x, algo.z - car.z) < 10)
+            this.stun(algo, 5, car)
     }
 
-    nudge(sheep, from, strength)
+    stun(algo, time, from)
     {
-        const body = sheep.object.physical.body
-        const p = body.translation()
-        const away = this.tempVector.set(p.x - from.x, 0, p.z - from.z).normalize()
-        const mass = body.mass()
-        body.applyImpulse({ x: away.x * mass * strength, y: mass * 1.5, z: away.z * mass * strength }, true)
-        sheep.tumble = 0.6
-        if(Math.random() < 0.5)
-            this.say(sheep, '!', true, 0.7)
+        if(algo.stun <= 0)
+        {
+            this.play('stun', 0.7)
+            this.say(algo, '💫', true, 1.4, 3.2)
+        }
+        algo.stun = Math.max(algo.stun, time)
+        const dx = algo.x - from.x
+        const dz = algo.z - from.z
+        const d = Math.max(0.001, Math.hypot(dx, dz))
+        algo.vx = dx / d * 7
+        algo.vz = dz / d * 7
     }
 
-    unherd(sheep, from, strength)
+    pickBreed()
     {
-        const body = sheep.object.physical.body
-        const p = body.translation()
-        const away = this.tempVector.set(p.x - from.x, 0, p.z - from.z).normalize()
-        const mass = body.mass()
-        body.applyImpulse({ x: away.x * mass * strength, y: mass * (5 + strength * 0.4), z: away.z * mass * strength }, true)
-        body.applyTorqueImpulse({ x: (Math.random() - 0.5) * mass * 0.6, y: (Math.random() - 0.5) * mass * 0.6, z: (Math.random() - 0.5) * mass * 0.6 }, true)
-        sheep.tumble = 1.6
-        sheep.restoreOnLand = true
-        this.sounds.fall.play()
-        this.vibrate(15)
+        // The first few are always new, so the parade looks wild fast
+        if(this.found.size < 4)
+        {
+            const fresh = [ 'cloud', 'disco', 'jelly', 'rocket', 'shroom', 'donut' ].filter(id => !this.found.has(id))
+            return fresh[Math.floor(Math.random() * fresh.length)]
+        }
+        const weight = (id) => BREEDS[id].weight * (this.found.has(id) ? 1 : 2.5)
+        let total = 0
+        for(const id of BREED_IDS)
+            total += weight(id)
+        let roll = Math.random() * total
+        for(const id of BREED_IDS)
+        {
+            roll -= weight(id)
+            if(roll <= 0)
+                return id
+        }
+        return 'cloud'
+    }
 
-        this.unherded++
+    glowMaterial(hex)
+    {
+        if(!this.glowMaterials.has(hex))
+        {
+            const material = new THREE.MeshBasicNodeMaterial({ transparent: true, opacity: 0.22, depthWrite: false })
+            material.color.set(hex).multiplyScalar(1.6)
+            material.fog = false
+            this.glowMaterials.set(hex, material)
+        }
+        return this.glowMaterials.get(hex)
+    }
+
+    /**
+     * A grey sheep pops into a breed and joins the tail of the parade
+     */
+    spawn(g)
+    {
+        const id = this.pickBreed()
+        const hex = id === 'bulb' ? '#ffe14a' : NEONS[Math.floor(Math.random() * NEONS.length)]
+        const key = `${id}${hex}`
+
+        let sheep = this.free.get(key)?.pop()
+        if(!sheep)
+        {
+            const look = this.maker.buildBreed(id, hex)
+            const root = new THREE.Group()
+            const inner = new THREE.Group()
+            inner.add(look.group)
+            root.add(inner)
+
+            // Underglow
+            const glow = new THREE.Mesh(this.glowGeometry, this.glowMaterial(hex))
+            glow.rotation.x = - Math.PI / 2
+            glow.position.y = - 0.44
+            root.add(glow)
+
+            this.game.scene.add(root)
+            sheep = { look, root, inner, id, hex, key, pos: root.position, seed: Math.random() * 100 }
+        }
+
+        sheep.scale = 0.85 + Math.random() * 0.3
+        sheep.yaw = g.yaw
+        sheep.phase = Math.random() * 6
+        sheep.blink = 1 + Math.random() * 3
+        sheep.speed = 0
+        sheep.pop = 0.01
+        sheep.saying = false
+        sheep.airborne = false
+        sheep.root.visible = true
+        sheep.inner.position.set(0, 0, 0)
+        sheep.inner.rotation.set(0, 0, 0)
+        sheep.pos.set(g.x, g.y + 0.47, g.z)
+        gsap.to(sheep, { pop: 1, duration: 0.5, ease: 'back.out(3)', overwrite: true })
+
+        this.parade.push(sheep)
+        this.unherdedTotal++
+
+        this.dummy.position.set(g.x, g.y + 0.6, g.z)
+        this.burst(this.dummy.position, hex, 2.6)
+        this.play('pop', 0.9 + Math.min(1, this.parade.length * 0.05))
+        this.vibrate(12)
+
+        if(!this.found.has(id))
+        {
+            this.found.add(id)
+            const breed = BREEDS[id]
+            this.notify(`${breed.emoji} <strong>new:</strong> ${breed.line}`, `breed-${id}`, 3)
+            this.say(sheep, breed.emoji, true, 1.4)
+            if(this.found.size === BREED_IDS.length)
+                gsap.delayedCall(3.2, () => this.notify('every breed found. <strong>nobody looks the same.</strong>', 'all', 4))
+        }
+
+        if(this.parade.length === 3)
+            this.hint('stage', 'lead your parade <strong>onto the stage.</strong>')
+        if(this.parade.length >= CAP)
+            this.hint('cap', 'the parade is full. <strong>go ship it.</strong>')
+        if(this.unherdedTotal >= 4 && !this.algo.active)
+            this.wakeAlgorithm()
+
         this.renderScore()
-        const line = HERD_LINES[Math.floor(Math.random() * HERD_LINES.length)]
-        const html = this.unherded % 5 === 0
-            ? `${this.unherded} unherded. <strong>the studio thanks you.</strong>`
-            : `“${line}” <strong>unherded.</strong>`
-        this.game.notifications.show(html, '', 2, null, 'herd')
+    }
+
+    release(sheep)
+    {
+        sheep.root.visible = false
+        const index = this.flying.indexOf(sheep)
+        if(index !== - 1)
+            this.flying.splice(index, 1)
+        if(!this.free.has(sheep.key))
+            this.free.set(sheep.key, [])
+        this.free.get(sheep.key).push(sheep)
+    }
+
+    wakeAlgorithm()
+    {
+        const algo = this.algo
+        const car = this.game.physicalVehicle.position
+        const a = Math.random() * Math.PI * 2
+        algo.x = car.x + Math.cos(a) * 26
+        algo.z = car.z + Math.sin(a) * 26
+        algo.y = this.ground(algo.x, algo.z) ?? this.shepherdGround
+        algo.active = true
+        algo.root.scale.setScalar(0.01)
+        gsap.to(algo.root.scale, { x: 2.3, y: 2.3, z: 2.3, duration: 0.8, ease: 'back.out(2)' })
+        this.notify('🤖 <strong>the algorithm</strong> noticed you.', 'algo', 3.2)
+        gsap.delayedCall(3.4, () => this.hint('shout', this.game.inputs.mode === 3 ? 'tap 📣 to <strong>stun it.</strong>' : 'press H to <strong>stun it.</strong>'))
     }
 
     /**
-     * After the tumble, the chrome falls off and the idea underneath comes back
+     * The Algorithm caught one: back to grey
      */
-    restore(sheep)
+    reherd(sheep)
     {
-        sheep.restoreOnLand = false
-        this.setLook(sheep, 'idea')
-        this.sounds.born.play()
-        const p = sheep.object.visual.object3D.position
-        this.game.world.confetti?.pop(new THREE.Vector3(p.x, p.y - 0.3, p.z), 1.2, 3)
-        this.say(sheep, '✨', true, 0.9)
-
-        const s = { v: 0.4 }
-        gsap.to(s, { v: 1, duration: 0.5, ease: 'back.out(3)', onUpdate: () => { sheep.pop = s.v }, onComplete: () => { sheep.pop = 1 } })
-    }
-
-    /**
-     * The herd touched an idea: it goes chrome
-     */
-    convert(sheep, notice = true)
-    {
-        if(sheep.kind !== 'idea' || sheep.shipping)
+        const index = this.parade.indexOf(sheep)
+        if(index === - 1)
             return
-        this.setLook(sheep, 'herd')
-        sheep.tumble = 0.5
-        this.sounds.joined.play()
+        this.parade.splice(index, 1)
+        this.flying.push(sheep)
+        this.play('reherd')
+        this.burst(sheep.pos, '#8c88b8', 2.2)
+        gsap.to(sheep, { pop: 0.01, duration: 0.3, ease: 'power2.in', overwrite: true, onComplete: () => this.release(sheep) })
 
         const now = this.game.ticker.elapsed
-        if(notice && now - this.lastJoinNotice > 8)
+        if(now - this.lastReherdNotice > 6)
         {
-            this.lastJoinNotice = now
-            this.game.notifications.show('an idea <strong>joined the herd.</strong>', '', 2, null, 'joined')
+            this.lastReherdNotice = now
+            this.notify('the algorithm <strong>re-herded one.</strong>', 'reherd', 2)
         }
-    }
-
-    ship(ideas)
-    {
-        const now = this.game.ticker.elapsed
-        this.combo = now - this.lastShipTime < 25 ? this.combo + 1 : 1
-        this.lastShipTime = now
-
-        const golden = ideas.some(sheep => sheep.golden)
-        this.shipped += golden ? 3 : 1
         this.renderScore()
+    }
 
-        const client = CLIENTS[Math.floor(Math.random() * CLIENTS.length)]
-        const idx = Math.max(0, IDEA_COLORS.indexOf(ideas[0].looks.idea.hex))
-        let html = `${IDEA_NAMES[idx]} shipped to <strong>${client}</strong>.`
-        if(golden)
-            html = `the big idea shipped. <strong>${client}</strong> cried.`
-        else if(this.combo >= 2)
-            html = `<strong>${this.combo}x streak.</strong> ${client} wants more.`
-        else if(this.shipped === 3)
-            html = `you’re starting to <strong>stand out.</strong>`
-        else if(this.shipped >= 10 && this.shipped < 13)
-            html = `the herd is <strong>getting nervous.</strong>`
+    /**
+     * On stage: the whole parade launches, one by one, and bursts
+     */
+    launch()
+    {
+        const line = this.parade.splice(0)
+        if(!line.length)
+            return
+        this.launching = true
 
-        this.game.notifications.show(html, '', 3, null, 'ship')
-        this.sounds.ship.play()
-        this.vibrate([ 20, 40, 30 ])
-        this.game.world.confetti?.pop(this.pen.position.clone().add(new THREE.Vector3(0, 0.5, 0)), golden ? 5 : 3, golden ? 9 : 6)
+        let worth = 0
+        for(const sheep of line)
+            worth += BREEDS[sheep.id].worth
+        const multiplier = line.length >= 12 ? 3 : line.length >= 6 ? 2 : 1
+        const gained = worth * multiplier
 
-        for(const sheep of ideas)
+        line.forEach((sheep, i) =>
         {
-            sheep.shipping = true
-            this.say(sheep, '♥', true, 0.8)
-            const body = sheep.object.physical.body
-            body.setLinvel({ x: 0, y: 0, z: 0 }, true)
-            body.setGravityScale(0, true)
-
-            // Float up and away with a little twirl
-            const inner = sheep.inner
-            gsap.to(inner.position, { y: 6, duration: 1.5, ease: 'power2.in', delay: 0.3 })
-            gsap.to(inner.rotation, { y: Math.PI * 2, duration: 1.5, ease: 'power1.in', delay: 0.3 })
-            gsap.to(inner.scale, { x: 0.01, y: 0.01, z: 0.01, duration: 1.5, ease: 'power2.in', delay: 0.3, onComplete: () =>
-            {
-                // A fresh idea wanders in a little later
-                gsap.delayedCall(4 + Math.random() * 4, () =>
+            this.flying.push(sheep)
+            sheep.airborne = true
+            const state = { y: sheep.pos.y, spin: 0 }
+            gsap.to(state, {
+                y: sheep.pos.y + 11 + Math.random() * 3,
+                spin: Math.PI * 4,
+                duration: 0.85,
+                delay: i * 0.11,
+                ease: 'power2.in',
+                onStart: () => { this.play('pop', 0.8 + i * 0.06) },
+                onUpdate: () =>
                 {
-                    const spot = this.randomSpot(14, 22)
-                    body.setTranslation(spot, true)
-                    body.setLinvel({ x: 0, y: 0, z: 0 }, true)
-                    body.setGravityScale(1, true)
-                    inner.position.y = 0
-                    inner.rotation.y = 0
+                    sheep.pos.y = state.y
+                    sheep.inner.rotation.y = state.spin
+                },
+                onComplete: () =>
+                {
+                    this.burst(sheep.pos, sheep.hex, 6 + Math.random() * 3)
+                    this.burst(sheep.pos, '#ffffff', 3)
+                    if(i % 3 === 0)
+                        this.game.world.confetti?.pop(sheep.pos.clone(), 3, 2)
+                    this.release(sheep)
+                }
+            })
+        })
 
-                    // Sometimes the next one is the big idea
-                    if(!sheep.golden && Math.random() < 0.12)
-                    {
-                        sheep.looks.idea.group.removeFromParent()
-                        sheep.looks.idea = this.buildLook(this.ideaStyle(null, true))
-                        sheep.looks.idea.hex = '#ffd25e'
-                        sheep.looks.idea.group.visible = false
-                        inner.add(sheep.looks.idea.group)
-                        sheep.golden = true
-                        sheep.look = null
-                        this.setLook(sheep, 'idea')
-                        this.game.notifications.show('a <strong>big idea</strong> just showed up.', '', 2.5, null, 'golden')
-                    }
-                    else if(sheep.golden)
-                    {
-                        sheep.golden = false
-                        sheep.looks.idea.group.removeFromParent()
-                        const style = this.ideaStyle()
-                        sheep.looks.idea = this.buildLook(style)
-                        sheep.looks.idea.hex = style.hex
-                        sheep.looks.idea.group.visible = false
-                        inner.add(sheep.looks.idea.group)
-                        sheep.look = null
-                        this.setLook(sheep, 'idea')
-                    }
+        gsap.delayedCall(line.length * 0.11 + 0.9, () =>
+        {
+            this.launching = false
+            this.score += gained
+            this.renderScore()
+            this.play('ship')
+            this.vibrate([ 20, 40, 30 ])
+            const client = CLIENTS[Math.floor(Math.random() * CLIENTS.length)]
+            const html = multiplier === 3 ? `a parade of ${line.length}. <strong>triple. +${gained}.</strong>`
+                : multiplier === 2 ? `a parade of ${line.length}. <strong>double. +${gained}.</strong>`
+                    : `shipped to <strong>${client}</strong>. +${gained}.`
+            this.notify(html, 'ship', 3.2)
+            if(multiplier === 1)
+                this.hint('bigger', 'six or more in line <strong>counts double.</strong>')
+        })
+        this.stage.heat = 1
+        this.renderScore()
+    }
 
-                    gsap.to(inner.scale, { x: 1, y: 1, z: 1, duration: 0.6, ease: 'back.out(2)', onComplete: () =>
-                    {
-                        sheep.shipping = false
-                        sheep.tumble = 0.3
-                    } })
-                    this.sounds.born.play()
-                })
-            } })
+    updateShepherd(delta, elapsed, vehicle, walkSpeed)
+    {
+        const car = vehicle.position
+        const shepherd = this.shepherd
+
+        const wheels = vehicle.wheels?.items ?? []
+        const contacts = wheels.filter(wheel => wheel.inContact && wheel.contactPoint)
+        if(contacts.length)
+        {
+            const groundY = contacts.reduce((sum, wheel) => sum + wheel.contactPoint.y, 0) / contacts.length
+            const offset = car.y - groundY
+            shepherd.groundOffset = shepherd.groundOffset === null ? offset : shepherd.groundOffset + (offset - shepherd.groundOffset) * 0.1
+        }
+        this.shepherdGround = car.y - (shepherd.groundOffset ?? 0.6)
+        this.forward.set(1, 0, 0).applyQuaternion(vehicle.quaternion)
+
+        shepherd.root.position.set(car.x, this.shepherdGround, car.z)
+        shepherd.root.rotation.y = Math.atan2(- this.forward.z, this.forward.x)
+        shepherd.phase += delta * Math.min(14, 3 + walkSpeed * 1.6)
+        const stride = Math.min(0.7, walkSpeed * 0.12)
+        shepherd.legs[0].rotation.z = Math.sin(shepherd.phase) * stride
+        shepherd.legs[1].rotation.z = - Math.sin(shepherd.phase) * stride
+        shepherd.body.position.y = Math.abs(Math.sin(shepherd.phase)) * stride * 0.18 + (stride < 0.05 ? Math.sin(elapsed * 2) * 0.015 : 0)
+        shepherd.body.rotation.z = - Math.min(0.15, walkSpeed * 0.02)
+        shepherd.swing = Math.max(0, shepherd.swing - delta * 3)
+        shepherd.mop.rotation.z = - 0.35 - Math.sin(shepherd.swing * Math.PI) * 1.2
+
+        shepherd.reach.scale.setScalar(this.reach * (1 + Math.sin(elapsed * 4) * 0.04))
+        shepherd.reach.material.opacity = this.parade.length >= CAP ? 0.12 : 0.45
+    }
+
+    updateGrey(delta, elapsed, car, started)
+    {
+        const hop = Math.abs(Math.sin(elapsed * 8)) * 0.1
+        const dummy = this.dummy
+        const full = this.parade.length + this.pending >= CAP
+
+        for(const flock of this.flocks)
+        {
+            const t = elapsed * 0.22 * flock.direction + flock.seed
+            flock.cx = flock.x + Math.cos(t) * 1.6
+            flock.cz = flock.z + Math.sin(t) * 1.6
+            flock.heading = t + Math.PI / 2 * flock.direction
+            flock.cos = Math.cos(flock.heading)
+            flock.sin = Math.sin(flock.heading)
+        }
+
+        for(let i = 0; i < this.grey.length; i++)
+        {
+            const g = this.grey[i]
+            const flock = g.flock
+            const fx = flock.cx + g.ox * flock.cos - g.oz * flock.sin
+            const fz = flock.cz + g.ox * flock.sin + g.oz * flock.cos
+
+            if(!g.alive)
+            {
+                g.scale = 0
+                g.respawn -= delta
+                if(g.respawn <= 0 && Math.hypot(fx - car.x, fz - car.z) > 14)
+                {
+                    g.alive = true
+                    g.x = fx
+                    g.z = fz
+                }
+            }
+            else
+            {
+                g.scale += (1 - g.scale) * Math.min(1, delta * 5)
+                const toCar = Math.hypot(g.x - car.x, g.z - car.z)
+
+                // Planet sheep pull the herd toward the parade
+                if(this.magnet && !full && toCar < 9 && toCar > 0.5)
+                {
+                    g.x += (car.x - g.x) / toCar * delta * 2.4
+                    g.z += (car.z - g.z) / toCar * delta * 2.4
+                    g.yaw = Math.atan2(- (car.z - g.z), car.x - g.x)
+                }
+                else
+                {
+                    const k = Math.min(1, delta * 3)
+                    g.x += (fx - g.x) * k
+                    g.z += (fz - g.z) * k
+                    g.yaw = - flock.heading
+                }
+
+                // Touch: unherded
+                if(started && !full && !this.launching && toCar < this.reach)
+                {
+                    g.alive = false
+                    g.respawn = 30 + Math.random() * 25
+                    this.spawn(g)
+                }
+            }
+
+            dummy.position.set(g.x, g.y + 0.47 + hop, g.z)
+            dummy.rotation.set(0, g.yaw, 0)
+            dummy.scale.setScalar(Math.max(0.0001, g.scale))
+            dummy.updateMatrix()
+            for(const mesh of this.greyMeshes)
+                mesh.setMatrixAt(i, dummy.matrix)
+        }
+
+        for(const mesh of this.greyMeshes)
+        {
+            mesh.instanceMatrix.needsUpdate = true
+            mesh.visible = started
         }
     }
 
-    animateSheep(sheep, delta, speed, elapsed)
+    animate(sheep, delta, elapsed, index, dancing)
     {
         const look = sheep.look
-        const herdSync = sheep.kind === 'herd'
+        const id = sheep.id
+        const moving = sheep.speed > 0.4
+        const pop = (sheep.pop ?? 1) * sheep.scale * this.lineScale
+        sheep.phase += delta * (5 + Math.min(8, sheep.speed * 2))
 
-        // The herd hops in perfect sync. Ideas do their own thing
-        sheep.phase += delta * (4 + speed * 3)
-        const phase = herdSync ? elapsed * 9 : sheep.phase
-        const moving = speed > 0.3
-        const hop = moving ? Math.abs(Math.sin(phase)) : 0
-        const squash = moving ? Math.pow(1 - hop, 6) * 0.1 : Math.sin(elapsed * 2 + sheep.seed) * 0.015
-        const pop = sheep.pop ?? 1
-
-        sheep.inner.position.y = hop * 0.12
-        sheep.inner.scale.set((1 + squash * 0.6) * pop, (1 - squash) * pop, (1 + squash * 0.6) * pop)
-
-        // Head: nods while walking, curious tilt while idle
-        look.head.rotation.z = moving ? Math.sin(phase * 2) * 0.06 : Math.sin(elapsed * 0.8 + sheep.seed) * 0.08
-        look.head.rotation.x = moving ? 0 : Math.sin(elapsed * 0.5 + sheep.seed * 2) * 0.18
-
-        // Blink
-        sheep.blink -= delta
-        if(sheep.blink < 0)
+        let y = 0
+        let squash = 0
+        if(look.hover)
+            y = look.hover + Math.sin(elapsed * 2.2 + sheep.seed) * 0.1
+        else if(id === 'jelly')
         {
-            look.eyes.scale.y = 0.12
-            if(sheep.blink < - 0.12)
-            {
-                sheep.blink = 1.5 + Math.random() * 4
-                look.eyes.scale.y = 1
-            }
+            const b = Math.abs(Math.sin(elapsed * 4 + sheep.seed))
+            y = b * (moving ? 0.5 : 0.22)
+            squash = (1 - b) * 0.22
         }
+        else if(moving || dancing)
+        {
+            const b = Math.abs(Math.sin(dancing && !moving ? elapsed * 7 + index * 0.6 : sheep.phase))
+            y = b * 0.15
+            squash = Math.pow(1 - b, 6) * 0.1
+        }
+        else
+            squash = Math.sin(elapsed * 2 + sheep.seed) * 0.015
 
+        sheep.inner.position.y = y
+        sheep.inner.scale.set(1 + squash * 0.6, 1 - squash, 1 + squash * 0.6)
+        sheep.root.scale.setScalar(Math.max(0.001, pop))
+        if(!sheep.airborne)
+            sheep.inner.rotation.y = dancing && !moving ? Math.sin(elapsed * 7 + index) * 0.5 : sheep.inner.rotation.y * 0.8
+
+        look.head.rotation.z = moving ? Math.sin(sheep.phase * 2) * 0.06 : Math.sin(elapsed * 0.8 + sheep.seed) * 0.08
+        look.head.rotation.x = moving ? 0 : Math.sin(elapsed * 0.5 + sheep.seed * 2) * 0.16
+
+        sheep.blink -= delta
+        look.eyes.scale.y = sheep.blink < 0 ? 0.12 : 1
+        if(sheep.blink < - 0.12)
+            sheep.blink = 1.5 + Math.random() * 4
+
+        if(look.spin)
+            look.spin.rotation.y += delta * look.spinSpeed
+        if(look.wings)
+        {
+            const flap = Math.sin(elapsed * 38) * 0.7
+            look.wings[0].rotation.x = flap
+            look.wings[1].rotation.x = - flap
+        }
+        if(look.flame)
+        {
+            const f = (moving ? 0.5 : 0.22) + Math.random() * 0.12
+            look.flame.scale.set(0.09, f, 0.09)
+            look.flame.position.x = - 0.55 - f * 0.4
+        }
         if(look.sparkle)
         {
             look.sparkle.rotation.y = elapsed * 1.5
-            look.sparkle.rotation.z = Math.sin(elapsed * 2) * 0.3
-            look.sparkle.position.y = 1.0 + Math.sin(elapsed * 2.4 + sheep.seed) * 0.08
-            const s = 1 + Math.sin(elapsed * 5 + sheep.seed) * 0.15
-            look.sparkle.scale.setScalar(s)
+            look.sparkle.position.y = 1.0 + Math.sin(elapsed * 2.4) * 0.08
         }
+    }
+
+    updateParade(delta, elapsed, car, walkSpeed)
+    {
+        // Breadcrumbs: the parade walks exactly where you walked, stairs and all
+        if(Math.hypot(car.x - this.last.x, car.z - this.last.z) > 0.25)
+        {
+            this.path.unshift({ x: car.x, y: this.shepherdGround, z: car.z })
+            this.last.set(car.x, 0, car.z)
+            if(this.path.length > 260)
+                this.path.pop()
+        }
+
+        // What the parade is made of decides what you can do
+        let rockets = 0
+        let discos = 0
+        let planets = 0
+        let shrooms = 0
+        for(const sheep of this.parade)
+        {
+            if(sheep.id === 'rocket') rockets++
+            else if(sheep.id === 'disco') discos++
+            else if(sheep.id === 'planet') planets++
+            else if(sheep.id === 'shroom') shrooms++
+        }
+        this.magnet = planets > 0
+        this.lineScale += ((shrooms ? 1.3 : 1) - this.lineScale) * Math.min(1, delta * 3)
+        this.reach = (1.7 + Math.min(3, discos) * 0.7) * (this.star.joined ? 1.35 : 1)
+        const boost = 1 + Math.min(3, rockets) * 0.2
+        const vehicle = this.game.physicalVehicle
+        vehicle.topSpeed = 5 * boost
+        vehicle.topSpeedBoost = 10 * boost
+
+        const dancing = discos > 0 && walkSpeed < 0.6
+        const line = this.star.joined ? [ this.star, ...this.parade ] : this.parade
+        const spacing = 1.25 * this.lineScale
+
+        let acc = 0
+        let px = car.x
+        let py = this.shepherdGround
+        let pz = car.z
+        let idx = 0
+        const k = 1 - Math.exp(- delta * 9)
+
+        for(let i = 0; i < line.length; i++)
+        {
+            const sheep = line[i]
+            const d = 1.5 + i * spacing
+            let tx = px
+            let ty = py
+            let tz = pz
+            while(idx < this.path.length)
+            {
+                const p = this.path[idx]
+                const seg = Math.hypot(p.x - px, p.z - pz)
+                if(acc + seg >= d && seg > 0.0001)
+                {
+                    const t = (d - acc) / seg
+                    tx = px + (p.x - px) * t
+                    ty = py + (p.y - py) * t
+                    tz = pz + (p.z - pz) * t
+                    break
+                }
+                acc += seg
+                px = p.x
+                py = p.y
+                pz = p.z
+                idx++
+            }
+
+            // Past the end of the breadcrumbs: keep the line straight behind the last known direction
+            if(idx >= this.path.length)
+            {
+                const n = this.path.length
+                let bx = - this.forward.x
+                let bz = - this.forward.z
+                if(n >= 2)
+                {
+                    bx = this.path[n - 1].x - this.path[n - 2].x
+                    bz = this.path[n - 1].z - this.path[n - 2].z
+                }
+                const bl = Math.max(0.0001, Math.hypot(bx, bz))
+                tx = px + bx / bl * (d - acc)
+                ty = py
+                tz = pz + bz / bl * (d - acc)
+            }
+
+            const pos = sheep.pos
+            const ox = pos.x
+            const oz = pos.z
+            pos.x += (tx - pos.x) * k
+            pos.z += (tz - pos.z) * k
+            pos.y += (ty + 0.47 * sheep.scale * this.lineScale - pos.y) * k
+            const mx = pos.x - ox
+            const mz = pos.z - oz
+            const moved = Math.hypot(mx, mz)
+            sheep.speed = moved / Math.max(0.001, delta)
+            if(moved > 0.004)
+            {
+                const target = Math.atan2(- mz, mx)
+                let diff = target - sheep.yaw
+                diff = Math.atan2(Math.sin(diff), Math.cos(diff))
+                sheep.yaw += diff * Math.min(1, delta * 10)
+            }
+            sheep.root.rotation.y = sheep.yaw
+            this.animate(sheep, delta, elapsed, i, dancing)
+        }
+
+        // Sheep in the air or being re-herded still animate
+        for(const sheep of this.flying)
+        {
+            sheep.speed = 0
+            this.animate(sheep, delta, elapsed, 0, false)
+        }
+    }
+
+    updateStar(delta, elapsed, car, started)
+    {
+        const star = this.star
+        star.root.visible = started
+        if(star.joined)
+            return
+
+        const toCar = Math.hypot(star.pos.x - car.x, star.pos.z - car.z)
+        star.root.rotation.y = Math.atan2(- (car.z - star.pos.z), car.x - star.pos.x)
+
+        const look = star.look
+        const breathe = Math.sin(elapsed * 2) * 0.02
+        star.inner.scale.set(1 + breathe * 0.5, 1 - breathe, 1 + breathe * 0.5)
+        look.head.rotation.x = Math.sin(elapsed * 0.7) * 0.2
+        look.sparkle.rotation.y = elapsed * 1.5
+        look.sparkle.position.y = 1.0 + Math.sin(elapsed * 2.4) * 0.08
+        star.blink -= delta
+        look.eyes.scale.y = star.blink < 0 ? 0.12 : 1
+        if(star.blink < - 0.12)
+            star.blink = 1.5 + Math.random() * 3
+
+        star.label.visible = started && toCar < 24 && !star.saying
+        star.label.position.set(star.pos.x, star.pos.y + 2.1 + Math.sin(elapsed * 1.5) * 0.06, star.pos.z)
+        star.label.quaternion.copy(this.game.view.camera.quaternion)
+
+        if(started && toCar < 4)
+        {
+            if(star.near === 0)
+                this.play('star')
+            star.near += delta
+            if(this.parade.length >= 5)
+            {
+                star.joined = true
+                star.label.visible = false
+                this.say(star, '♥', true, 1.4, 2)
+                this.burst(star.pos, '#8d5bff', 7)
+                this.vibrate([ 15, 30, 15 ])
+                this.notify('👑 she walks with you now. <strong>your reach grew.</strong>', 'star', 3.6)
+            }
+            else if(star.near > 1)
+                this.hint('star', 'she only joins <strong>a parade of five.</strong>')
+        }
+        else
+            star.near = 0
+    }
+
+    updateAlgorithm(delta, elapsed, car, started)
+    {
+        const algo = this.algo
+        if(!algo.active)
+            return
+
+        // Knockback
+        algo.x += algo.vx * delta
+        algo.z += algo.vz * delta
+        algo.vx *= Math.max(0, 1 - delta * 3)
+        algo.vz *= Math.max(0, 1 - delta * 3)
+
+        let speed = 0
+        if(algo.stun > 0)
+        {
+            algo.stun -= delta
+            algo.inner.rotation.y += delta * 9
+            algo.inner.rotation.z = Math.sin(elapsed * 14) * 0.12
+        }
+        else
+        {
+            algo.inner.rotation.y *= 0.85
+            algo.inner.rotation.z = 0
+            algo.chew = Math.max(0, algo.chew - delta)
+
+            // It goes for the tail. Ghosts don't count
+            let target = null
+            for(let i = this.parade.length - 1; i >= 0; i--)
+                if(this.parade[i].id !== 'ghost')
+                {
+                    target = this.parade[i]
+                    break
+                }
+
+            const tx = target ? target.pos.x : car.x
+            const tz = target ? target.pos.z : car.z
+            const dx = tx - algo.x
+            const dz = tz - algo.z
+            const d = Math.max(0.001, Math.hypot(dx, dz))
+
+            if(d > (target ? 0 : 6) && algo.chew <= 0)
+            {
+                speed = target ? 2.7 : 1.6
+                algo.x += dx / d * speed * delta
+                algo.z += dz / d * speed * delta
+                const yaw = Math.atan2(- dz, dx)
+                let diff = yaw - algo.yaw
+                diff = Math.atan2(Math.sin(diff), Math.cos(diff))
+                algo.yaw += diff * Math.min(1, delta * 5)
+            }
+
+            // A cactus in the line stings it
+            for(const sheep of this.parade)
+                if(sheep.id === 'cactus' && Math.hypot(sheep.pos.x - algo.x, sheep.pos.z - algo.z) < 2.8)
+                {
+                    this.stun(algo, 4, sheep.pos)
+                    this.say(sheep, '🌵', true, 1)
+                    break
+                }
+
+            if(target && algo.stun <= 0 && algo.chew <= 0 && d < 2.3 && !this.launching)
+            {
+                algo.chew = 2.4
+                this.reherd(target)
+            }
+
+            if(started && elapsed - this.lastBubble > 3.5 && Math.hypot(car.x - algo.x, car.z - algo.z) < 18)
+            {
+                this.lastBubble = elapsed
+                this.say(algo, BUZZWORDS[Math.floor(Math.random() * BUZZWORDS.length)], false, 1.8, 3.2)
+            }
+        }
+
+        const y = this.ground(algo.x, algo.z)
+        if(y !== null)
+            algo.y += (y - algo.y) * Math.min(1, delta * 8)
+        const hop = speed > 0 ? Math.abs(Math.sin(elapsed * 6)) * 0.25 : 0
+        algo.root.position.set(algo.x, algo.y + 0.47 * 2.3 + hop, algo.z)
+        algo.root.rotation.y = algo.yaw
+        algo.root.visible = started
+    }
+
+    updateStage(delta, elapsed, car, started)
+    {
+        const stage = this.stage
+        const toStage = Math.hypot(car.x - stage.x, car.z - stage.z)
+        const reveal = this.game.reveal
+        const revealCenter = reveal.position2Uniform?.value
+        const revealed = !revealCenter || reveal.distance.value > Math.hypot(stage.x - revealCenter.x, stage.z - revealCenter.y) + stage.radius
+        stage.group.visible = started && revealed
+
+        stage.heat = Math.max(0, stage.heat - delta * 0.5)
+        const ready = this.parade.length > 0 ? 1 : 0
+        const beat = 2 + ready * 3 + stage.heat * 8
+        stage.ringA.rotation.z += delta * 0.4
+        stage.ringB.rotation.z -= delta * 0.7
+        const pulse = 1 + Math.sin(elapsed * beat) * 0.03
+        stage.ringB.scale.set(3.7 * pulse, 3.7 * pulse, 1.2)
+        stage.floor.material.opacity = 0.1 + ready * 0.08 + stage.heat * 0.3
+        stage.pillars.forEach((pillar, i) =>
+        {
+            const h = 0.6 + (Math.sin(elapsed * beat + i * 0.9) * 0.5 + 0.5) * (1.5 + ready * 2 + stage.heat * 6)
+            pillar.scale.y += (h - pillar.scale.y) * Math.min(1, delta * 8)
+        })
+
+        stage.sign.visible = started && revealed && toStage < 30
+        stage.sign.position.set(stage.x, stage.y + 4 + Math.sin(elapsed * 1.5) * 0.08, stage.z)
+        stage.sign.quaternion.copy(this.game.view.camera.quaternion)
+
+        if(started && !this.launching && this.parade.length > 0 && toStage < stage.radius - 0.6)
+            this.launch()
+    }
+
+    updateBubbles()
+    {
+        const cameraQuaternion = this.game.view.camera.quaternion
+        for(const bubble of this.bubbles)
+        {
+            if(!bubble.busy)
+                continue
+            const p = bubble.target.pos ?? bubble.target.position
+            bubble.mesh.position.set(p.x, p.y + bubble.height, p.z)
+            bubble.mesh.quaternion.copy(cameraQuaternion)
+            const g = Math.max(0.001, bubble.grow)
+            bubble.mesh.scale.set(bubble.size * bubble.aspect * g, bubble.size * g, 1)
+        }
+        for(const burst of this.bursts)
+            if(burst.mesh.visible && !burst.flat)
+                burst.mesh.quaternion.copy(cameraQuaternion)
     }
 
     update()
@@ -864,13 +1320,6 @@ export class Herd
         const delta = Math.min(0.05, this.game.ticker.deltaScaled)
         const elapsed = this.game.ticker.elapsed
         const car = vehicle.position
-
-        if(!this.pen.fitted)
-        {
-            this.pen.fitTicks = (this.pen.fitTicks ?? 0) + 1
-            if(this.pen.fitTicks > 20)
-                this.pen.fitted = this.fitPen()
-        }
         const walkSpeed = vehicle.xzSpeed ?? vehicle.speed ?? 0
         const started = this.game.reveal.step >= 1
 
@@ -879,346 +1328,27 @@ export class Herd
         if(visualVehicle?.parts?.chassis)
             visualVehicle.parts.chassis.visible = false
 
-        // Shepherd on the ground, facing where the body faces
-        const wheels = vehicle.wheels?.items ?? []
-        const contacts = wheels.filter(wheel => wheel.inContact && wheel.contactPoint)
-        if(contacts.length)
-        {
-            const groundY = contacts.reduce((sum, wheel) => sum + wheel.contactPoint.y, 0) / contacts.length
-            const offset = car.y - groundY
-            this.shepherd.groundOffset = this.shepherd.groundOffset === null ? offset : this.shepherd.groundOffset + (offset - this.shepherd.groundOffset) * 0.1
-        }
-        this.shepherdGround = car.y - (this.shepherd.groundOffset ?? 0.6)
-        this.forward.set(1, 0, 0).applyQuaternion(vehicle.quaternion)
-        const yaw = Math.atan2(- this.forward.z, this.forward.x)
+        this.updateShepherd(delta, elapsed, vehicle, walkSpeed)
 
-        const shepherd = this.shepherd
-        shepherd.root.position.set(car.x, this.shepherdGround, car.z)
-        shepherd.root.rotation.y = yaw
-        shepherd.phase += delta * Math.min(14, 3 + walkSpeed * 1.6)
-        const stride = Math.min(0.7, walkSpeed * 0.12)
-        shepherd.legs[0].rotation.z = Math.sin(shepherd.phase) * stride
-        shepherd.legs[1].rotation.z = - Math.sin(shepherd.phase) * stride
-        shepherd.body.position.y = Math.abs(Math.sin(shepherd.phase)) * stride * 0.18 + (stride < 0.05 ? Math.sin(elapsed * 2) * 0.015 : 0)
-        shepherd.body.rotation.z = - Math.min(0.15, walkSpeed * 0.02)
-        shepherd.swing = Math.max(0, shepherd.swing - delta * 3)
-        shepherd.mop.rotation.z = - 0.35 - Math.sin(shepherd.swing * Math.PI) * 1.2
-
-        const inPen = []
-        const ideas = []
-        const herd = []
-        for(const sheep of this.items)
+        if(!this.ready)
         {
-            if(sheep.shipping)
-                continue
-            if(sheep.kind === 'idea')
-                ideas.push(sheep)
-            else if(sheep.kind === 'herd')
-                herd.push(sheep)
+            if(++this.ticks > 20 && this.game.physics?.world && this.game.RAPIER)
+                this.ready = this.setup()
+            return
         }
 
-        const fearScale = this.star.follow ? 0.6 : 1
-        const starPosition = this.star.object.physical.body.translation()
+        this.updateGrey(delta, elapsed, car, started)
+        this.updateParade(delta, elapsed, car, walkSpeed)
+        this.updateStar(delta, elapsed, car, started)
+        this.updateAlgorithm(delta, elapsed, car, started)
+        this.updateStage(delta, elapsed, car, started)
+        this.updateBubbles()
 
-        for(const sheep of this.items)
-        {
-            if(sheep.shipping)
-                continue
+        if(started)
+            this.hint('start', 'walk into <strong>the grey herd.</strong>')
 
-            const body = sheep.object.physical.body
-            const p = body.translation()
-            const v = body.linvel()
-            const dx = p.x - car.x
-            const dz = p.z - car.z
-            const toShepherd = Math.max(0.001, Math.hypot(dx, dz))
-            const px = p.x - this.pen.position.x
-            const pz = p.z - this.pen.position.z
-            const toPen = Math.max(0.001, Math.hypot(px, pz))
-
-            // Fell off the world: come back
-            if(p.y < this.center.y - 20)
-            {
-                body.setTranslation(this.randomSpot(10, 20), true)
-                body.setLinvel({ x: 0, y: 0, z: 0 }, true)
-                continue
-            }
-
-            // The mop: walk into the herd and it flies
-            if(started && sheep.kind === 'herd' && sheep.tumble <= 0 && toShepherd < 1.9 * sheep.scale + 0.4 && walkSpeed > 1.2)
-            {
-                this.shepherd.swing = 1
-                this.unherd(sheep, car, 4 + walkSpeed)
-            }
-
-            if(sheep.tumble > 0)
-            {
-                sheep.tumble -= delta
-                sheep.inner.position.y = 0
-                if(sheep.tumble <= 0 && sheep.restoreOnLand)
-                    this.restore(sheep)
-                continue
-            }
-
-            if(sheep.kind === 'idea' && toPen < this.pen.radius - 0.3)
-                inPen.push(sheep)
-
-            // Wander
-            sheep.wanderTime -= delta
-            if(sheep.wanderTime <= 0)
-            {
-                sheep.wanderTime = 2 + Math.random() * 4
-                sheep.wander = Math.random() * Math.PI * 2
-                sheep.wanderSpeed = Math.random() < 0.35 ? 0 : 0.8
-                if(sheep.kind === 'idea' && started && toShepherd < 15 && Math.random() < 0.08)
-                    this.sounds.baa.play()
-            }
-
-            let wantX = Math.cos(sheep.wander) * sheep.wanderSpeed
-            let wantZ = Math.sin(sheep.wander) * sheep.wanderSpeed
-            const cx = this.center.x - p.x
-            const cz = this.center.z - p.z
-            const toCenter = Math.max(0.001, Math.hypot(cx, cz))
-
-            if(sheep.kind === 'idea')
-            {
-                // Shy: run from the shepherd (less so once the purple one vouches for you)
-                const fear = (toPen < this.pen.radius ? 3.5 : 6.5) * fearScale
-                if(started && toShepherd < fear)
-                {
-                    const k = (fear - toShepherd) * 1.1
-                    wantX += dx / toShepherd * k
-                    wantZ += dz / toShepherd * k
-                    if(sheep.scared <= 0 && walkSpeed > 2 && Math.random() < 0.4)
-                        this.say(sheep, '!', true, 0.6)
-                    sheep.scared = 4
-                }
-                sheep.scared -= delta
-
-                // Ideas also dodge the herd a little
-                for(const other of herd)
-                {
-                    const o = other.object.physical.body.translation()
-                    const hx = p.x - o.x
-                    const hz = p.z - o.z
-                    const d = Math.max(0.001, Math.hypot(hx, hz))
-                    if(d < 3)
-                    {
-                        wantX += hx / d * (3 - d) * 0.6
-                        wantZ += hz / d * (3 - d) * 0.6
-                    }
-                }
-
-                // Once on the studio floor, ideas like it there
-                if(toPen < this.pen.radius)
-                {
-                    wantX *= 0.5
-                    wantZ *= 0.5
-                    if(toPen > this.pen.radius - 1.4)
-                    {
-                        wantX -= px / toPen * 1.6
-                        wantZ -= pz / toPen * 1.6
-                    }
-                }
-
-                if(toCenter > 26)
-                {
-                    wantX += cx / toCenter * 1.5
-                    wantZ += cz / toCenter * 1.5
-                }
-            }
-            else if(sheep.kind === 'herd')
-            {
-                // The herd wants engagement: it follows you, and when you're away it goes after ideas
-                let target = null
-                if(started && toShepherd < 10)
-                    target = { x: car.x, z: car.z }
-                else
-                {
-                    let best = 15
-                    for(const idea of ideas)
-                    {
-                        const o = idea.object.physical.body.translation()
-                        const d = Math.hypot(o.x - p.x, o.z - p.z)
-                        const ox = o.x - this.pen.position.x
-                        const oz = o.z - this.pen.position.z
-                        if(d < best && Math.hypot(ox, oz) > this.pen.radius + 0.5)
-                        {
-                            best = d
-                            target = { x: o.x, z: o.z, idea }
-                        }
-                    }
-                    if(!target && started && toShepherd < 26)
-                        target = { x: car.x, z: car.z }
-                }
-
-                if(target)
-                {
-                    const tx = target.x - p.x
-                    const tz = target.z - p.z
-                    const d = Math.max(0.001, Math.hypot(tx, tz))
-                    wantX = tx / d * 2.1
-                    wantZ = tz / d * 2.1
-
-                    if(started && target.idea && d < 1.25 * sheep.scale + 0.3)
-                        this.convert(target.idea)
-                }
-                else if(toCenter > 32)
-                {
-                    wantX += cx / toCenter * 1.5
-                    wantZ += cz / toCenter * 1.5
-                }
-
-                // Keeps off the studio floor
-                if(toPen < this.pen.radius + 1)
-                {
-                    wantX += px / toPen * 3
-                    wantZ += pz / toPen * 3
-                }
-
-                // and away from the purple one
-                const sx = p.x - starPosition.x
-                const sz = p.z - starPosition.z
-                const toStar = Math.max(0.001, Math.hypot(sx, sz))
-                if(toStar < 5)
-                {
-                    wantX += sx / toStar * (5 - toStar) * 1.5
-                    wantZ += sz / toStar * (5 - toStar) * 1.5
-                }
-
-                // Buzzwords
-                if(started && toShepherd < 14 && elapsed - this.lastBubble > 1.6 && Math.random() < delta * 0.25)
-                {
-                    this.lastBubble = elapsed
-                    this.say(sheep, HERD_LINES[Math.floor(Math.random() * HERD_LINES.length)], false, 1.8)
-                }
-            }
-            else if(sheep.kind === 'star')
-            {
-                wantX = 0
-                wantZ = 0
-
-                if(!sheep.follow)
-                {
-                    if(started && toShepherd < 4)
-                    {
-                        if(sheep.near === 0)
-                            this.sounds.couldbe.play()
-                        sheep.near += delta
-                        if(sheep.near > 2.5)
-                        {
-                            sheep.follow = true
-                            this.say(sheep, '♥', true, 1.2)
-                            this.vibrate([ 15, 30, 15 ])
-                            this.game.notifications.show('she left the herd. <strong>ideas trust you now.</strong>', '', 3, null, 'star')
-                        }
-                    }
-                    else
-                        sheep.near = 0
-                }
-                else if(toShepherd > 2.6)
-                {
-                    const k = Math.min(6, (toShepherd - 2.6) * 1.4)
-                    wantX = - dx / toShepherd * k
-                    wantZ = - dz / toShepherd * k
-                }
-            }
-
-            // Steer: keep gravity, blend the walk, stay upright, face where we go
-            const blend = Math.min(1, delta * 4)
-            body.setLinvel({ x: v.x + (wantX - v.x) * blend, y: v.y, z: v.z + (wantZ - v.z) * blend }, true)
-            const speed = Math.hypot(wantX, wantZ)
-            if(speed > 0.2)
-            {
-                const targetYaw = Math.atan2(- wantZ, wantX)
-                let diff = targetYaw - sheep.yaw
-                diff = Math.atan2(Math.sin(diff), Math.cos(diff))
-                sheep.yaw += diff * Math.min(1, delta * 6)
-            }
-            this.tempQuaternion.setFromAxisAngle(this.up, sheep.yaw)
-            body.setRotation(this.tempQuaternion, true)
-            body.setAngvel({ x: 0, y: 0, z: 0 }, true)
-
-            if(toShepherd < 40)
-                this.animateSheep(sheep, delta, speed, elapsed)
-            sheep.object.needsUpdate = true
-        }
-
-        // Keep the herd alive: a new trend shows up when it gets thin
-        this.trendTimer += delta
-        if(started && this.trendTimer > 20)
-        {
-            this.trendTimer = 0
-            if(herd.length < this.herdTarget)
-            {
-                let far = null
-                let best = 0
-                for(const idea of ideas)
-                {
-                    if(idea.golden)
-                        continue
-                    const o = idea.object.physical.body.translation()
-                    const d = Math.hypot(o.x - car.x, o.z - car.z)
-                    const ox = o.x - this.pen.position.x
-                    const oz = o.z - this.pen.position.z
-                    if(d > best && Math.hypot(ox, oz) > this.pen.radius + 1)
-                    {
-                        best = d
-                        far = idea
-                    }
-                }
-                if(far && best > 12)
-                    this.convert(far, false)
-            }
-        }
-
-        // Ship when three ideas rest on the studio floor
-        if(inPen.length >= 3)
-        {
-            if(!this.pen.lit)
-            {
-                this.pen.lit = true
-                for(const sheep of inPen.slice(0, 3))
-                    this.say(sheep, '💡', true, 2.2)
-            }
-            this.pen.timer += delta
-            if(this.pen.timer > 2.5)
-            {
-                this.pen.timer = 0
-                this.pen.lit = false
-                this.ship(inPen.slice(0, 3))
-            }
-        }
-        else
-        {
-            this.pen.lit = false
-            this.pen.timer = Math.max(0, this.pen.timer - delta)
-        }
-
-        // Pen breathes, glows brighter with ideas inside
-        const beat = inPen.length >= 3 ? 7 : 2
-        this.pen.floor.material.opacity = Math.min(0.55, 0.1 + inPen.length * 0.06 + this.pen.timer * 0.06 + Math.sin(elapsed * beat) * 0.03)
-        this.pen.flowers.scale.setScalar(1 + Math.sin(elapsed * beat) * 0.02 + this.pen.timer * 0.02)
-        const reveal = this.game.reveal
-        const revealCenter = reveal.position2Uniform?.value
-        const revealed = !revealCenter || reveal.distance.value > Math.hypot(this.pen.position.x - revealCenter.x, this.pen.position.z - revealCenter.y) + this.pen.radius
-        this.pen.group.visible = started && revealed
-
-        const toPen = Math.hypot(car.x - this.pen.position.x, car.z - this.pen.position.z)
-        this.pen.sign.visible = started && revealed && toPen < 26
-        this.pen.sign.position.set(this.pen.position.x, this.pen.position.y + 3.6 + Math.sin(elapsed * 1.5) * 0.08, this.pen.position.z)
-        this.pen.sign.quaternion.copy(this.game.view.camera.quaternion)
-
+        this.shepherd.reach.visible = started
         this.chip.classList.toggle('is-on', started)
         this.shoutButton.classList.toggle('is-on', started)
-
-        if(this.label)
-        {
-            const s = this.star.object.visual.object3D.position
-            this.label.position.set(s.x, s.y + 2.2, s.z)
-            this.label.quaternion.copy(this.game.view.camera.quaternion)
-            this.label.visible = started && !this.star.follow && !this.star.saying && Math.hypot(s.x - car.x, s.z - car.z) < 22
-        }
-
-        this.updateBubbles()
     }
 }

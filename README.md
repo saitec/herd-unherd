@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="docs/media/herdunherd-world.png" alt="A shepherd with a mop on the studio floor, kawaii idea sheep around the HERDUNHERD letters" width="100%" />
+<img src="docs/media/herdunherd-world.png" alt="A shepherd leads a parade of neon sheep toward the stage" width="100%" />
 
-# herd
+# herd unherd
 
 **The Herdunherd gaming experience.**
 
@@ -13,12 +13,12 @@ A creative studio for a post-slop world. The website is a game.
 
 ```
         ╭──────────────────────────────────────────────╮
-        │   you're the shepherd.                       │
-        │   the ideas are shy. walk them in.           │
-        │   the chrome herd copies everything.         │
-        │   mop it, and the idea comes back.           │
+        │   everyone starts grey.                      │
+        │   same face. same tie. same march.           │
+        │   touch one and it's unherded.               │
+        │   now it's a disco ball. or a cactus.        │
         │                                              │
-        │   p.s. one purple sheep never followed.      │
+        │   p.s. one purple sheep never marched.       │
         ╰──────────────────────────────────────────────╯
 ```
 
@@ -27,23 +27,37 @@ A creative studio for a post-slop world. The website is a game.
 ## how it plays
 
 ```
-   🐑 idea ──(you walk behind it)──▶  🌸 studio floor 🌸
-                                          │
-                       three ideas rest ──┤──▶ ✨ shipped to a client
-                                          │
-   🤖 chrome herd ──(touches an idea)──▶ idea goes chrome
-        │
-        └──(mop it / shout)──▶ it lands as an idea again
+   grey herd ──(you touch it)──▶ pops into a neon breed ──▶ joins your parade
+                                                                  │
+        the algorithm 🤖 eats the tail ◀── shout to stun it       │
+                                                                  ▼
+                              walk onto the stage ──▶ the whole line launches as fireworks ✨
 ```
 
 - **Walk**: arrows / WASD, or drag on a phone.
-- **Shout**: `H`, or the 📣 button on touch. The chrome herd within reach flies.
-- **Mop**: just walk into a chrome sheep.
-- **The studio floor** is safe ground. The herd can't come in.
-- **Big ideas** show up gold. They count for three.
-- **The purple one** says "this could be you." Stand near her. Once she follows, ideas trust you more.
+- **Unherd**: walk into a grey sheep. The cyan ring on the floor is your reach.
+- **Shout**: `H`, or the 📣 button. A shockwave unherds every grey sheep near you and stuns the algorithm.
+- **The stage**: lead the parade in. Six or more counts double. Twelve or more counts triple.
+- **The purple one** only joins a parade of five. She never gets shipped, and your reach grows.
 
-<img src="docs/media/herdunherd-loader.png" alt="The loading circle: a purple kawaii sheep hops along the ring, then waits in the middle with the shepherd" width="49%" /> <img src="docs/media/herdunherd-glass.png" alt="The menu as a liquid glass panel over the world" width="49%" />
+### the breeds
+
+| | breed | what it does in your parade |
+| --- | --- | --- |
+| ☁️ | cloud | floats, rains neon |
+| 🍮 | jelly | bounces, counts double |
+| 🪩 | disco | the line dances, your reach grows |
+| 🚀 | rocket | you run faster |
+| 🌵 | cactus | stings the algorithm |
+| 👻 | ghost | can't be re-herded |
+| 🪐 | planet | pulls the grey herd toward you |
+| 🍄 | shroom | the whole line grows |
+| 🍩 | donut | counts double |
+| 🐝 | bee | never lands |
+| 🦖 | dino | very old school |
+| 💡 | bright idea | rare, counts for five |
+
+It's always night, so the neon reads.
 
 ---
 
@@ -72,8 +86,8 @@ The loader tries `.glb` first and quietly falls back to `.glb.txt`. Any normal h
 
 | file | what it does |
 | --- | --- |
-| `sources/Game/World/Herd.js` | the whole herding game: shepherd, flock, studio floor, ships, shouts, bubbles, HUD |
-| `sources/Game/World/Sheepmaker.js` | builds the kawaii sheep from round shapes, merged per material |
+| `sources/Game/World/Herd.js` | the whole game: shepherd, instanced grey herd, parade, stage, the algorithm, HUD |
+| `sources/Game/World/Sheepmaker.js` | builds every breed from round shapes, merged per material |
 | `sources/Game/World/Intro.js` | the loading circle, now with a sheep trotting on its tip |
 | `sources/style/glass.styl` | the liquid glass material for every piece of UI |
 | `sources/index.html` | copy, controls, the `#liquid-glass` SVG refraction filter |

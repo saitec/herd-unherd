@@ -74,7 +74,7 @@ export class World
             this.bricks = new Bricks()
             this.fences = new Fences()
             this.benches = new Benches()
-            this.explosiveCrates = new ExplosiveCrates()
+            // No explosive crates in a herding game: a shepherd should not blow up the plaza
             this.poleLights = new PoleLights()
             this.lanterns = new Lanterns()
             this.scenery = new Scenery()

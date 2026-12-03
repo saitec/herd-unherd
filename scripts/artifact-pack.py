@@ -18,3 +18,11 @@ for d, _, files in os.walk(root):
             open(p + '.txt', 'w').write(base64.b64encode(open(p, 'rb').read()).decode())
             os.remove(p)
 print('packed')
+
+
+# Tell the loader to skip the .glb probe: this build only has the .glb.txt copies
+import os, sys
+_index = os.path.join(sys.argv[1] if len(sys.argv) > 1 else 'dist', 'index.html')
+_html = open(_index).read()
+if '__GLB_AS_TEXT__' not in _html:
+    open(_index, 'w').write(_html.replace('<head>', '<head>\n    <script>window.__GLB_AS_TEXT__=true</script>', 1))

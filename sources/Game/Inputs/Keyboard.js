@@ -17,6 +17,25 @@ export default class Keyboard
             this.pressed = []
         })
 
+        // Keep keyboard focus on the game. Inside an iframe (a Claude artifact, an embed),
+        // keys only arrive once the frame itself is focused
+        const canvas = document.querySelector('.js-canvas')
+        if(canvas)
+        {
+            canvas.tabIndex = 0
+            canvas.style.outline = 'none'
+        }
+        const grabFocus = () =>
+        {
+            if(document.activeElement && document.activeElement.matches('input, textarea, [contenteditable]'))
+                return
+            window.focus()
+            canvas?.focus({ preventScroll: true })
+        }
+        addEventListener('pointerdown', grabFocus, true)
+        addEventListener('load', grabFocus)
+        grabFocus()
+
         // Key down event
         addEventListener('keydown', (_event) =>
         {
@@ -24,6 +43,9 @@ export default class Keyboard
             if(document.activeElement.matches('input, textarea, [contenteditable]') && _event.code !== 'Escape')
                 return
                 
+            if(/^(Arrow|Space)/.test(_event.code))
+                _event.preventDefault()
+
             this.pressed.push(_event.code, _event.key)
             this.events.trigger('down', [ _event.code, _event.key ])
         })

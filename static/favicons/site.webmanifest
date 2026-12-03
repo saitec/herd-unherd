@@ -1,21 +1,14 @@
 {
-  "name": "Saitec's folio",
-  "short_name": "Saitec",
+  "name": "Herdunherd",
+  "short_name": "Herdunherd",
+  "description": "Everyone starts grey. Unherd them.",
   "icons": [
-    {
-      "src": "/favicons/web-app-manifest-192x192.png",
-      "sizes": "192x192",
-      "type": "image/png",
-      "purpose": "maskable"
-    },
-    {
-      "src": "/favicons/web-app-manifest-512x512.png",
-      "sizes": "512x512",
-      "type": "image/png",
-      "purpose": "maskable"
-    }
+    { "src": "web-app-manifest-192x192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "web-app-manifest-512x512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ],
+  "start_url": "../",
   "theme_color": "#1c171f",
   "background_color": "#1c171f",
-  "display": "standalone"
+  "display": "standalone",
+  "orientation": "any"
 }
