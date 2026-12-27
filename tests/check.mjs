@@ -24,7 +24,8 @@ for (const size of [[320, 568], [390, 844], [768, 1024], [1280, 720], [1920, 108
 }
 // The things people touch.
 { const { page, errors } = await visit([640, 400], {}, '?film')
-  const run = (n) => page.evaluate((n) => { for (let i = 0; i < n; i++) window.__world.draw(.05) }, n)
+  // Reading a pixel back waits for the drawing to finish. Without it a machine with no GPU queues up frames until clicks time out.
+  const run = (n) => page.evaluate((n) => { const gl = document.getElementById('night').getContext('webgl2'); for (let i = 0; i < n; i++) { window.__world.draw(.05); if (i % 5 === 4) gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4)) } }, n)
   await goTo(page, 2.5); await run(45)
   const at = await page.evaluate(() => { for (let y = 40; y < 390; y += 8) for (let x = 10; x < 630; x += 8) { const a = window.__world.world.pick(x, y); if (a && document.elementFromPoint(x, y).id === 'night') { window.__a = a; return [x, y] } } })
   if (at) await page.mouse.click(...at)
