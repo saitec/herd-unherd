@@ -1,0 +1,43 @@
+# A pull request merges itself once the checks pass, then goes live.
+# Only for branches in this repo, opened by someone who can already push here.
+# Anything from a fork waits for a person. A draft waits until it's marked ready.
+# This never checks out or runs the pull request's code.
+name: Auto-merge
+on:
+  workflow_run:
+    workflows: ["Check and go live"]
+    types: [completed]
+permissions: {}
+jobs:
+  merge:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - name: Merge, then start the release
+        run: |
+          set -euo pipefail
+          prs=$(gh api "repos/$REPO/commits/$SHA/pulls" --jq ".[] | select(.state == \"open\" and .draft == false and .base.ref == \"main\" and .head.sha == \"$SHA\" and .head.repo.full_name == \"$REPO\") | \"\(.number) \(.user.login)\"")
+          [ -n "$prs" ] || { echo "Nothing to merge."; exit 0; }
+          while read -r number author; do
+            role=$(gh api "repos/$REPO/collaborators/$author/permission" --jq .permission || echo none)
+            case "$role" in
+              admin|write) ;;
+              *) echo "#$number: $author can't push here, so a person has to merge it."; continue ;;
+            esac
+            # The sha makes GitHub refuse if anything was pushed after the checks ran.
+            gh api -X PUT "repos/$REPO/pulls/$number/merge" -f merge_method=squash -f sha="$SHA" --jq .message
+            # A merge made by a workflow doesn't start other workflows, so start the release here.
+            gh workflow run live.yml --repo "$REPO" --ref main
+          done <<< "$prs"
