@@ -10,6 +10,7 @@ Open [`site/index.html`](site/index.html) on GitHub, press the pencil, change th
 2. `npm run dev`, and look at it at phone width too.
 3. `npm install`, `npx playwright install chromium`, `npm run check`.
 4. Open a pull request with a picture of what changed.
+5. Green tick: it merges itself if you can push to this repo, and goes live. Not ready? Open it as a draft.
 
 ## What gets a yes
 
