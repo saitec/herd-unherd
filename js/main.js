@@ -30,14 +30,14 @@ async function start() {
     if (now !== onStep) { onStep = now; steps.forEach((s, i) => { s.classList.toggle('on', i === now); i === now ? s.setAttribute('aria-current', 'step') : s.removeAttribute('aria-current') }) }
   }
   const tick = (now) => {
-    asked = false; const gap = now - last; last = now; draw(Math.min(.05, gap / 1000))
+    asked = false; const gap = now - last; last = now; if (gap > 1000) slow = seen = 0; draw(Math.min(.05, gap / 1000))
     // A device that cannot keep up gets a softer picture, not a slower one.
     if (!still && gap < 400) { slow += gap; if (++seen === 50) { if (slow / seen > 26 && world.scale > .5) world.setScale(world.scale * .78); slow = seen = 0 } }
     if (!still) ask()
   }
   // ?film: nothing moves until the camera script asks for a frame.
   const film = params.has('film')
-  const ask = () => { if (!film && !asked && !document.hidden) { asked = true; requestAnimationFrame(tick) } }
+  const ask = () => { if (!film && !asked && !document.hidden && !$('brief').open) { asked = true; requestAnimationFrame(tick) } }
   addEventListener('scroll', ask, { passive: true })
   document.addEventListener('visibilitychange', () => { last = performance.now(); ask() })
   let w = innerWidth, h = innerHeight

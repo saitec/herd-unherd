@@ -54,11 +54,28 @@
   <section id="hill" style="--h:220">
     <div class="stage side">
       <h2>Be<br>heard.</h2>
-      <a class="key" href="https://shopos.ai">Bring a brief</a>
+      <a class="key" href="mailto:hi@shopos.ai" aria-haspopup="dialog">Bring a brief</a>
       <footer>A ShopOS lab</footer>
     </div>
   </section>
 </main>
+
+<dialog id="brief" aria-label="Your brief">
+  <button id="leave" type="button">Close</button>
+  <form id="ask">
+    <label><span>We are</span> <input name="brand" required maxlength="80" autocomplete="organization" placeholder="your brand"></label>
+    <label><span>We want to</span> <textarea name="want" required maxlength="600" rows="1" placeholder="one honest line"></textarea></label>
+    <label><span>Talk to</span> <input name="name" required maxlength="80" autocomplete="name" placeholder="your name"></label>
+    <label><span>at</span> <input name="mail" type="email" required maxlength="120" autocomplete="email" placeholder="you@brand.com"></label>
+    <button class="send">Start the chat</button>
+  </form>
+  <div id="after" tabindex="-1">
+    <h2>Now press send.</h2>
+    <p>Your brief should be open in your email app, addressed to hi@shopos.ai.</p>
+    <p class="ways"><a id="mail" href="mailto:hi@shopos.ai">Open it again</a> <button id="copy" type="button">Copy it instead</button> <button id="edit" type="button">Change something</button></p>
+  </div>
+</dialog>
+<script type="module" src="js/brief.js"></script>
 <script type="module" src="js/main.js"></script>
 </body>
 </html>
