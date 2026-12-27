@@ -1,105 +1,68 @@
-<div align="center">
+# Herd Unherd
 
-<img src="docs/media/herdunherd-world.png" alt="A shepherd leads a parade of neon sheep toward the stage" width="100%" />
+**Stay in the herd and you go unheard.** The website of Herd Unherd, a creative lab inside ShopOS.
 
-# herd unherd
+**Hosted version:** https://saitec.github.io/herd-unherd/
 
-**The Herdunherd gaming experience.**
+![Scrolling through the site: a pale sheep carries a torch through a dark herd](docs/media/walk.gif)
 
-If you're part of the herd, you won't stand out.
-A creative studio for a post-slop world. The website is a game.
+[Watch it at full size](docs/media/walk.mp4)
 
-</div>
+Herd Unherd works with very few brands: the ones ready to build creative systems for a world after AI. The site says so in four scrolls and about thirty words. A pale sheep carries a torch through a herd with glowing eyes, and scrolling walks him along.
 
-```
-        ╭──────────────────────────────────────────────╮
-        │   everyone starts grey.                      │
-        │   same face. same tie. same march.           │
-        │   touch one and it's unherded.               │
-        │   now it's a disco ball. or a cactus.        │
-        │                                              │
-        │   p.s. one purple sheep never marched.       │
-        ╰──────────────────────────────────────────────╯
-```
+## The walk
 
----
-
-## how it plays
-
-```
-   grey herd ──(you touch it)──▶ pops into a neon breed ──▶ joins your parade
-                                                                  │
-        the algorithm 🤖 eats the tail ◀── shout to stun it       │
-                                                                  ▼
-                              walk onto the stage ──▶ the whole line launches as fireworks ✨
-```
-
-- **Walk**: arrows / WASD, or drag on a phone.
-- **Unherd**: walk into a grey sheep. The cyan ring on the floor is your reach.
-- **Shout**: `H`, or the 📣 button. A shockwave unherds every grey sheep near you and stuns the algorithm.
-- **The stage**: lead the parade in. Six or more counts double. Twelve or more counts triple.
-- **The purple one** only joins a parade of five. She never gets shipped, and your reach grows.
-
-### the breeds
-
-| | breed | what it does in your parade |
-| --- | --- | --- |
-| ☁️ | cloud | floats, rains neon |
-| 🍮 | jelly | bounces, counts double |
-| 🪩 | disco | the line dances, your reach grows |
-| 🚀 | rocket | you run faster |
-| 🌵 | cactus | stings the algorithm |
-| 👻 | ghost | can't be re-herded |
-| 🪐 | planet | pulls the grey herd toward you |
-| 🍄 | shroom | the whole line grows |
-| 🍩 | donut | counts double |
-| 🐝 | bee | never lands |
-| 🦖 | dino | very old school |
-| 💡 | bright idea | rare, counts for five |
-
-It's always night, so the neon reads.
-
----
-
-## run it
-
-```bash
-npm install
-npm run dev        # local, hot reload
-npm run build      # static site in dist/
-```
-
-### ship it as a Claude artifact
-
-The artifact host refuses `.glb` and `.ktx`, and holds at most 512 files. So:
-
-```bash
-npm run build
-python3 scripts/artifact-pack.py dist   # glb ➜ base64 .glb.txt, drops ktx/wav/eot
-```
-
-The loader tries `.glb` first and quietly falls back to `.glb.txt`. Any normal host works with plain `dist/`.
-
----
-
-## where things live
-
-| file | what it does |
+| | |
 | --- | --- |
-| `sources/Game/World/Herd.js` | the whole game: shepherd, instanced grey herd, parade, stage, the algorithm, HUD |
-| `sources/Game/World/Sheepmaker.js` | builds every breed from round shapes, merged per material |
-| `sources/Game/World/Intro.js` | the loading circle, now with a sheep trotting on its tip |
-| `sources/style/glass.styl` | the liquid glass material for every piece of UI |
-| `sources/index.html` | copy, controls, the `#liquid-glass` SVG refraction filter |
-| `sources/data/projects.js` | the service boards (What, How, Why) |
-| `scripts/saitec-letters.mjs` | rebuilds the giant physics letters (`HERDUNHERD`) |
-| `scripts/artifact-pack.py` | packs `dist/` for the artifact host |
+| ![](docs/screens/1-gate.jpg) **Gate.** The herd goes one way, he goes the other. | ![](docs/screens/2-few.jpg) **Few.** One other sheep is lit. Touch any of them and it catches fire. |
+| ![](docs/screens/3-brief.jpg) **Brief.** The first quarter of the ring. | ![](docs/screens/4-flood.jpg) **Flood.** The herd crowds in behind him. |
+| ![](docs/screens/5-cull.jpg) **Cull.** Hardly any are left. | ![](docs/screens/6-make.jpg) **Make.** The ones that made it burn. |
+| ![](docs/screens/7-hill.jpg) **Hill.** The moon rises behind him. | |
 
-The car still exists. It's just invisible. The shepherd rides its physics body, so zones, map and camera all keep working.
+On a phone:
 
----
+<img src="docs/screens/1-gate-phone.jpg" width="24%" alt="Gate on a phone"> <img src="docs/screens/2-few-phone.jpg" width="24%" alt="Few on a phone"> <img src="docs/screens/4-flood-phone.jpg" width="24%" alt="Flood on a phone"> <img src="docs/screens/7-hill-phone.jpg" width="24%" alt="Hill on a phone">
 
-## credits
+## Run it
 
-Built on [Bruno Simon's folio-2025](https://github.com/brunosimon/folio-2025) (MIT), by way of [folio 2026](https://github.com/saitec/folio-2026/tree/main).
-three.js (WebGPU + TSL), Rapier, Howler, gsap, Vite. Sheep and glass by Herdunherd.
+The site has no build step. You only need Node 22 to serve it:
+
+```bash
+npm run dev
+```
+
+Then open http://localhost:8000.
+
+## I want to change
+
+| This | Open |
+| --- | --- |
+| Any words | `site/index.html` |
+| How long a section lasts | `--h` on that section in `site/index.html`, in hundredths of a screen height |
+| Where he walks, where the camera sits | `X` and `WIDE` in `site/js/world.js` |
+| Night colours | `FOG` in `site/js/world.js` |
+| Light, brushwork, fire, sky | `site/js/shaders.js` |
+| The sheep, trees and stones | `site/js/models.js`, where every model is made in code |
+| The wordmark | `tools/logo.cjs` |
+
+## How it goes live
+
+Push to `main`. The workflow in `.github/workflows/live.yml` checks the page, copies `site/` to the `gh-pages` branch, and compares every live file with the repo.
+
+GitHub Pages has to be on, once: Settings, Pages, Deploy from a branch, `gh-pages`, `/ (root)`.
+
+## What it takes to keep going
+
+- No server, no database, no accounts, no keys. Nothing to renew.
+- three.js is a copy in `site/vendor`, so it never updates by itself and never breaks by itself.
+- The herd is a lot of triangles. The page lowers its own sharpness on a device that can't keep up. Try changes to the herd on an ordinary phone.
+- Visitors who ask for reduced motion get a still picture that changes as they scroll. Without WebGL the page shows `site/img/poster.jpg` behind the words.
+- After a visual change, retake the pictures: `npm install`, then `npm run shots` and `npm run film` (the film needs ffmpeg).
+
+## The game that was here
+
+This repo used to hold a neon sheep game. It's kept whole on the [`neon-game`](https://github.com/saitec/herd-unherd/tree/neon-game) branch.
+
+## More
+
+[CONTRIBUTING.md](CONTRIBUTING.md) is for people changing something. [AGENTS.md](AGENTS.md) is for coding agents. [THIRD-PARTY.md](THIRD-PARTY.md) lists other people's work.
